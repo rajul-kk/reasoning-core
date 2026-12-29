@@ -26,6 +26,16 @@ def batches(rows, size):
         yield rows[i:i + size]
 
 
+def compute_in_float32(model):
+    """Keep 16-bit weights but multiply in 32-bit: about 8 times faster on a CPU without native bfloat16."""
+    def forward(self, x):
+        bias = None if self.bias is None else self.bias.float()
+        return torch.nn.functional.linear(x.float(), self.weight.float(), bias).to(x.dtype)
+    for m in model.model.modules():
+        if isinstance(m, torch.nn.Linear):
+            m.forward = forward.__get__(m)
+
+
 def pad(rows, device):
     width = max(map(len, rows))
     ids = torch.tensor([r + [0] * (width - len(r)) for r in rows], device=device)
@@ -72,14 +82,17 @@ def rankings(model, means):
 
 
 def kept(scores, arm, percent):
-    """Boolean layer x neuron mask. Random arms keep as many per layer as the reasoning arm."""
-    base = scores["recall" if arm.startswith("recall") else "reasoning"]
+    """Boolean layer x neuron mask. Random arms keep as many per layer as the reasoning arm; -even scales out layer size."""
+    name, *flags = arm.split("-")
+    base = scores["recall" if name == "recall" else "reasoning"]
+    if "even" in flags:
+        base = base / base.mean(1, keepdim=True)
     n = base.numel() - round(base.numel() * percent / 100)
     mask = torch.zeros(base.numel(), dtype=torch.bool)
     mask[base.flatten().topk(n).indices] = True
     mask = mask.view_as(base)
-    if arm.startswith("random"):
-        g = torch.Generator().manual_seed(int(arm.removeprefix("random")))
+    if name.startswith("random"):
+        g = torch.Generator().manual_seed(int(name.removeprefix("random")))
         for row in mask:
             count = int(row.sum())
             row.zero_()
@@ -161,7 +174,7 @@ def main():
     ap.add_argument("--model", default="Qwen/Qwen2.5-0.5B-Instruct")
     ap.add_argument("--out", required=True)
     ap.add_argument("--configs", nargs="+", default=["none:0"], help="arm:percent removed; arms none, reasoning, "
-                    "recall, randomN; add -raw to skip the refit")
+                    "recall, randomN; add -even to rank layers on an equal footing, -raw to skip the refit")
     ap.add_argument("--families", nargs="+", default=tasks.FAMILIES, choices=tasks.FAMILIES)
     ap.add_argument("--n", type=int, default=200, help="questions per family and condition")
     ap.add_argument("--docs", type=int, default=60, help="calibration documents per domain")
@@ -185,6 +198,8 @@ def main():
 
     model = AutoModelForCausalLM.from_pretrained(args.model, dtype=getattr(torch, args.dtype), low_cpu_mem_usage=True,
                                                  device_map="auto" if torch.cuda.is_available() else None).eval()
+    if not torch.cuda.is_available() and args.dtype != "float32":
+        compute_in_float32(model)
     cache, scores = out / "cache", None
     originals = [m.down_proj.weight.detach().cpu().clone() for m in mlps(model)]
     for config in args.configs:
@@ -213,10 +228,10 @@ def main():
                     calibrate(model, docs, cache)
                     info["calibration_tokens"] = {d: sum(x.numel() for x in v) for d, v in docs.items()}
                 scores = rankings(model, torch.load(cache / "means.pt"))
-            mask = kept(scores, arm.removesuffix("-raw"), percent)
+            mask = kept(scores, arm, percent)
             torch.save(mask, out / f"{arm}_{percent:g}.mask.pt")
         info["kept_per_layer"] = mask.sum(1).tolist()
-        apply(model, originals, mask, cache, not arm.endswith("-raw"))
+        apply(model, originals, mask, cache, "raw" not in arm.split("-"))
         info["prepare_seconds"] = time.time() - t0
         t0 = time.time()
         result = evaluate(model, tok, questions, args.batch)

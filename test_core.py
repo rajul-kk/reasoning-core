@@ -1,4 +1,5 @@
 """python -m pytest -q test_core.py"""
+import copy
 import functools
 import re
 from collections import Counter
@@ -226,3 +227,18 @@ def test_shared_examples_and_padding_do_not_change_scores(tiny):
             ids = TOK(prefix, add_special_tokens=False)["input_ids"] + TOK(prompt, add_special_tokens=False)["input_ids"]
             want = tiny(torch.tensor([ids])).logits[0, -1].log_softmax(-1)
             assert torch.allclose(torch.tensor(s), torch.stack([want[first(o)] for o in q["options"]]), atol=1e-3), key
+
+
+def test_sixteen_bit_weights_with_32_bit_maths_score_like_32_bit(tiny):
+    half = copy.deepcopy(tiny).bfloat16()
+    prune.compute_in_float32(half)
+    rows = tasks.suite(6, 0, first, ["ordering"])["ordering", "examples"]
+    a, b = (torch.tensor(prune.option_scores(m, TOK, rows, 4)) for m in (tiny, half))
+    assert torch.allclose(a, b, atol=0.05)
+
+
+def test_even_ranking_ignores_layer_size(calibrated):
+    scores = {k: v * torch.tensor([[1.0], [10.0], [100.0]]) for k, v in calibrated[2].items()}
+    for arm in ("reasoning-even", "recall-even", "random0-even"):
+        assert torch.equal(prune.kept(scores, arm, 80), prune.kept(calibrated[2], arm, 80))
+    assert not torch.equal(prune.kept(scores, "reasoning", 80), prune.kept(calibrated[2], "reasoning", 80))
