@@ -1,6 +1,6 @@
 # How small can the reasoning core get? Shrink-curve design
 
-Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; no model has been scored yet.
+Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B has been scored and pruned as a pilot; 1.5B and 7B have not.
 
 ## Question and why
 
