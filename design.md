@@ -1,6 +1,6 @@
 # How small can the reasoning core get? Shrink-curve design
 
-Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B has been scored and pruned as a pilot; 1.5B and 7B have not.
+Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B have been scored and all fail the entry rule; 0.5B has been pruned as a pilot.
 
 ## Question and why
 
@@ -144,6 +144,25 @@ reasoning collapses well before 98% in these dense models; the two neuron sets o
 
 All four reasoning families are at chance (25%, about 6 points either way), so 0.5B fails the entry rule and stays a debugging model.
 Its pilot uses lookup, recall and chained facts only.
+
+### Unpruned models, 200 questions per score (139 for chain)
+
+Each cell is without examples / with four examples. 1.5B and 7B ran on Kaggle in `float16`; 0.5B there matched the local
+scores within 1.5 points.
+
+| Family | 0.5B | 1.5B | 7B |
+|---|---:|---:|---:|
+| ordering | 26% / 22% | 25% / 26% | 34% / 38% |
+| category | 23% / 26% | 39% / 40% | 67% / 84% |
+| swaps (held out) | 22% / 29% | 20% / 29% | 30% / 27% |
+| directions (held out) | 25% / 25% | 25% / 22% | 44% / 36% |
+| lookup | 34% / 51% | 64% / 100% | 100% / 100% |
+| recall | 96% / 97% | 99% / 99% | 100% / 100% |
+| chain | 69% / 91% | 99% / 99% | 100% / 100% |
+
+7B passes 50% on `category` only (96% at two steps, 69% at three, with examples), and on no held-out family. **All three models
+fail the entry rule, so no reasoning curve is run until the owner chooses new questions or another way of answering.**
+The model must give its answer as the next word, with no room to work it out, which may be what limits it; this is untested.
 
 ### 0.5B pilot: 80% of neurons removed
 
