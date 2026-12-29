@@ -1,6 +1,6 @@
 # How small can the reasoning core get? Shrink-curve design
 
-Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B have been scored and all fail the entry rule; 0.5B has been pruned as a pilot.
+Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B all fail the entry rule when they answer in one word; 7B passes when it writes out its steps. 0.5B has been pruned as a pilot.
 
 ## Question and why
 
@@ -171,6 +171,39 @@ work out the steps (up to 768 tokens). The entry rule stays as it is and is appl
 wrong and are reported, as are replies that were cut off. A pass resting on `directions` alone is weak, because reading one axis already scores 50%:
 its 2- and 3-step scores are reported apart. A pass allows planning a curve, not running it: `prune.py` scores one token, so written
 answers need their own scoring, calibration text and cost estimate.
+
+#### Result (30 Dec, 39 minutes of session time)
+
+200 questions per score, `float16`. "Direct" gives only the choice.
+
+| Family | 7B direct | 7B with steps | 1.5B direct | 1.5B with steps |
+|---|---:|---:|---:|---:|
+| ordering | 31.5% | 58.5% | 27% | 25% |
+| category | 78.5% | 99.5% | 41% | 83.5% |
+| swaps (held out) | 23% | **93%** | 25% | 9.5% |
+| directions (held out) | 33.5% | 56.5% | 29.5% | 29.5% |
+
+- **7B passes the entry rule**, and not only through `directions`: `swaps` is held out and scores 93%, above the 71% that tracking
+  only the last swap would give. It holds at two and three steps (94% and 93%). Steps beat direct in all four families (paired p < 1e-6).
+- `category` and `swaps` are the two families fit for a curve. `ordering` (72% on top and bottom, 44% on the middle ones) stays below the 75% that
+  comparing only the listed people gives. `directions` is 56% at two steps and 57% at three; 75 of its 87 wrong answers have one axis right.
+- 1.5B fails the rule: only `category` passes. Its `swaps` score is partly the format: 136 of 200 replies never write the "Answer:" line, and in 32 of
+  those the last option named is the right one.
+- 7B: 1 of 800 written answers names no listed choice, none was cut off, and none names several choices after "Answer:".
+
+#### First curve for 7B (building approved 30 Dec; the full run is not)
+
+`prune.py --written` scores and calibrates on chat replies that write out the steps.
+
+- **Scores:** `category`, `swaps` (held out), `recall` and `chain`, 100 questions each. All four are asked in the same written form with up to 512
+  tokens, because damage builds up over a long reply: scoring recall on one word and reasoning on 200 would make reasoning look weaker.
+- **Calibration:** the full model's own written replies to calib-split questions, about 90 from `ordering` and `category` and 90 from recall.
+  Test names and facts never appear in them. The replies are not checked for being right.
+- **Arms:** reasoning, recall and random (one seed), all evened, at 20, 40, 60, 80 and 90% removed, plus the full model: 16 models.
+- **Resolution:** with 100 questions a score near 50% is known to about 10 points either way. That can show a collapse, not the 10% "impaired" point.
+- **Timing run first** (at most 1 GPU hour): the full model, reasoning at 80% and 20%, then random at 90%, in that order. It gives the time and memory of
+  calibration, repair and scoring. Its scores join the curve only if the code and settings stay the same.
+- A pruned model can lose the "Answer:" format before it loses the reasoning, as 1.5B shows. Replies without a choice are reported beside every score.
 
 ### 0.5B pilot: 80% of neurons removed
 

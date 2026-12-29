@@ -2,6 +2,7 @@
 import copy
 import functools
 import re
+import weakref
 from collections import Counter
 
 import pytest
@@ -272,6 +273,54 @@ def test_the_question_lists_its_options_without_marking_the_answer():
         moved = {**q, "answer": (q["answer"] + 1) % 4}
         assert worked.ask(q, "steps") == worked.ask(moved, "steps")
         assert ", ".join(q["options"]) in worked.ask(q, "steps")
+
+
+def test_short_symbols_are_not_read_out_of_words():
+    q = {"ask": "The chemical symbol for iodine is", "options": ["In", "As", "I", "He"]}
+    assert worked.choice("Answer: as shown in step 2, it is I", q, "steps") == 2
+
+
+def test_written_calibration_uses_only_calib_questions(tiny):
+    docs = {d: prune.written_documents(tiny, TOK, d, 6, 0, first, 3, 4) for d in ("reasoning", "recall")}
+    assert all(len(v) == 6 and all(x.endswith(TOK.eos_token) for x in v) for v in docs.values())
+    unseen = {q["ask"] for f in prune.WRITTEN for q in tasks.make(f, "test", 100, 0, first)}
+    assert not any(x in doc for v in docs.values() for doc in v for x in unseen)
+
+
+def test_written_scores_cover_every_family(tiny):
+    rows = {f: tasks.make(f, "test", 3, 0, first) for f in prune.WRITTEN}
+    result = prune.evaluate_written(tiny, TOK, rows, 3, 4)
+    assert list(result) == list(rows)
+    for v in result.values():
+        assert len(v["correct"]) == len(v["replies"]) == 3 and sum(v["correct"]) <= 3 - v["picked"].count(None)
+
+
+def test_calibration_does_not_depend_on_how_layers_are_grouped(tiny, calibrated, tmp_path):
+    cache, docs, _ = calibrated
+    prune.calibrate(tiny, docs, tmp_path, at_once=2)
+    a, b = (torch.load(c / "means.pt") for c in (cache, tmp_path))
+    assert all(torch.allclose(a[d], b[d]) for d in docs)
+    for i in range(3):
+        assert torch.allclose(torch.load(cache / f"gram_{i}.pt"), torch.load(tmp_path / f"gram_{i}.pt"), atol=1e-6)
+
+
+def test_calibration_frees_one_pass_before_the_next(tiny, calibrated, tmp_path, monkeypatch):
+    made, most, zeros = [], [], torch.zeros
+
+    def counted(*size, **kw):
+        out = zeros(*size, **kw)
+        if size == (64, 64):
+            made.append(weakref.ref(out))
+            most.append(sum(r() is not None for r in made))
+        return out
+    monkeypatch.setattr(torch, "zeros", counted)
+    prune.calibrate(tiny, calibrated[1], tmp_path, at_once=1)
+    assert len(made) == 3 and max(most) == 1
+
+
+def test_the_repeated_question_is_ignored_in_any_case():
+    q = {"ask": "Among Luke, Diana, Rachel and Ian, the tallest is", "options": ["Luke", "Diana", "Rachel", "Ian"]}
+    assert worked.choice("Answer: among Luke, Diana, Rachel and Ian, the tallest is Ian.", q, "steps") == 3
 
 
 def test_replies_do_not_depend_on_the_batch(tiny):

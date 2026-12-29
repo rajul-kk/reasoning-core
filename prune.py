@@ -1,6 +1,7 @@
 """Remove MLP neurons from a Qwen2 model, refit the kept output weights, and score the questions.
 
 python prune.py --out runs/pilot05 --n 50 --configs none:0 reasoning:80 recall:80 random0:80 reasoning-raw:80 none:100
+python prune.py --out runs/curve_7B --written --model Qwen/Qwen2.5-7B-Instruct --dtype float16 --configs none:0 reasoning-even:80
 """
 import argparse
 import functools
@@ -15,6 +16,7 @@ import tasks
 
 HERE = Path(__file__).parent
 RIDGE = 0.01
+WRITTEN = ("category", "swaps", "recall", "chain")
 
 
 def mlps(model):
@@ -47,13 +49,14 @@ def pad(rows, device):
 def calibrate(model, docs, cache, at_once=6):
     """Mean |activation| per neuron and domain; activation cross-products over both domains, one file per layer.
 
-    The cross-products are large, so only `at_once` layers are held per pass over the documents.
+    The cross-products are large, so only `at_once` layers are held per pass, spaced out so that two GPUs share them.
     """
     layers = mlps(model)
     n = layers[0].down_proj.in_features
     means = {d: torch.zeros(len(layers), n) for d in docs}
     cache.mkdir(parents=True, exist_ok=True)
-    for part in batches(range(len(layers)), at_once):
+    passes = -(-len(layers) // at_once)
+    for part in (range(len(layers))[i::passes] for i in range(passes)):
         gram = {i: torch.zeros(n, n, device=layers[i].down_proj.weight.device) for i in part}
 
         def hook(i, domain, total, gram=gram):
@@ -70,8 +73,11 @@ def calibrate(model, docs, cache, at_once=6):
                 model.model(input_ids=r[None], use_cache=False)
             for h in handles:
                 h.remove()
-        for i, g in gram.items():
+        while gram:  # emptied here, or the next pass would be allocated on top of this one
+            i, g = gram.popitem()
             torch.save(g.cpu(), cache / f"gram_{i}.pt")
+            del g
+        torch.cuda.empty_cache()
     torch.save(means, cache / "means.pt")
     return means
 
@@ -163,10 +169,33 @@ def evaluate(model, tok, questions, batch):
     return result
 
 
+def evaluate_written(model, tok, questions, batch, limit):
+    """Every family is answered in the same written form, so a long reply costs recall and reasoning alike."""
+    import worked  # here because worked.py imports this file
+    result = {}
+    for family, rows in questions.items():
+        t0 = time.time()
+        said = worked.replies(model, tok, [worked.ask(q, "steps") for q in rows], limit, batch)
+        picked = [worked.choice(text, q, "steps") for (text, _), q in zip(said, rows)]
+        result[family] = {"correct": [int(p == q["answer"]) for p, q in zip(picked, rows)], "picked": picked,
+                          "replies": said, "seconds": time.time() - t0}
+    return result
+
+
+def written_documents(model, tok, domain, n, seed, first, batch, limit):
+    """Calib-split chats with the model's own written replies, for the used reasoning families or for real facts."""
+    import worked
+    families = tasks.USED if domain == "reasoning" else ("recall",)
+    prompts = [worked.ask(q, "steps") for f in families for q in tasks.make(f, "calib", n // len(families), seed, first)]
+    said = worked.replies(model, tok, prompts, limit, batch)
+    return [worked.chat(tok, p) + text + tok.eos_token for p, (text, _) in zip(prompts, said)]
+
+
 def peak_gb():
     import psutil
     info = psutil.Process().memory_info()
-    return max(getattr(info, "peak_wset", info.rss), torch.cuda.max_memory_allocated() if torch.cuda.is_available() else 0) / 1e9
+    gpus = [torch.cuda.max_memory_allocated(i) for i in range(torch.cuda.device_count())]
+    return max(getattr(info, "peak_wset", info.rss), *gpus, 0) / 1e9
 
 
 def main():
@@ -175,20 +204,25 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--configs", nargs="+", default=["none:0"], help="arm:percent removed; arms none, reasoning, "
                     "recall, randomN; add -even to rank layers on an equal footing, -raw to skip the refit")
-    ap.add_argument("--families", nargs="+", default=tasks.FAMILIES, choices=tasks.FAMILIES)
+    ap.add_argument("--written", action="store_true", help="score and calibrate on chat replies that write out the steps")
+    ap.add_argument("--limit", type=int, default=512, help="longest written reply, in tokens")
+    ap.add_argument("--cache", help="folder for the activation statistics, 40 GB at 7B; default OUT/cache")
+    ap.add_argument("--families", nargs="+", choices=tasks.FAMILIES)
     ap.add_argument("--n", type=int, default=200, help="questions per family and condition")
     ap.add_argument("--docs", type=int, default=60, help="calibration documents per domain")
     ap.add_argument("--dtype", default="bfloat16")
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
+    args.families = args.families or (WRITTEN if args.written else tasks.FAMILIES)
 
     from transformers import AutoModelForCausalLM, AutoTokenizer
     tok = AutoTokenizer.from_pretrained(args.model)
     first = functools.cache(lambda s: tok(" " + s, add_special_tokens=False)["input_ids"][0])
-    questions = tasks.suite(args.n, args.seed, first, args.families)
-    code = hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("facts.py", "tasks.py", "prune.py"))).hexdigest()[:12]
-    setup = {k: getattr(args, k) for k in ("model", "n", "docs", "dtype", "seed")} | {"families": list(args.families), "code": code}
+    questions = ({f: tasks.make(f, "test", args.n, args.seed, first) for f in args.families} if args.written
+                 else tasks.suite(args.n, args.seed, first, args.families))
+    code = hashlib.sha256(b"".join((HERE / f).read_bytes() for f in ("facts.py", "tasks.py", "prune.py", "worked.py"))).hexdigest()[:12]
+    setup = {k: getattr(args, k) for k in ("model", "n", "docs", "dtype", "seed", "written", "limit")} | {"families": list(args.families), "code": code}
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stamp = out / "setup.json"
@@ -200,7 +234,7 @@ def main():
                                                  device_map="auto" if torch.cuda.is_available() else None).eval()
     if not torch.cuda.is_available() and args.dtype != "float32":
         compute_in_float32(model)
-    cache, scores = out / "cache", None
+    cache, scores = Path(args.cache or out / "cache"), None
     originals = [m.down_proj.weight.detach().cpu().clone() for m in mlps(model)]
     for config in args.configs:
         arm, percent = config.split(":")
@@ -222,19 +256,23 @@ def main():
                 if not (cache / "means.pt").exists():
                     docs = {}
                     for d in ("reasoning", "recall"):
-                        ids = [tok(x, add_special_tokens=False, return_tensors="pt")["input_ids"][0]
-                               for x in tasks.calibration(d, args.docs, args.seed, first)]
+                        texts = (written_documents(model, tok, d, args.docs, args.seed, first, args.batch, args.limit)
+                                 if args.written else tasks.calibration(d, args.docs, args.seed, first))
+                        ids = [tok(x, add_special_tokens=False, return_tensors="pt")["input_ids"][0] for x in texts]
                         docs[d] = [x.to(model.get_input_embeddings().weight.device) for x in ids]
+                    torch.cuda.empty_cache()
                     calibrate(model, docs, cache)
                     info["calibration_tokens"] = {d: sum(x.numel() for x in v) for d, v in docs.items()}
                 scores = rankings(model, torch.load(cache / "means.pt"))
             mask = kept(scores, arm, percent)
             torch.save(mask, out / f"{arm}_{percent:g}.mask.pt")
         info["kept_per_layer"] = mask.sum(1).tolist()
+        torch.cuda.empty_cache()
         apply(model, originals, mask, cache, "raw" not in arm.split("-"))
         info["prepare_seconds"] = time.time() - t0
         t0 = time.time()
-        result = evaluate(model, tok, questions, args.batch)
+        result = (evaluate_written(model, tok, questions, args.batch, args.limit) if args.written
+                  else evaluate(model, tok, questions, args.batch))
         info |= {"eval_seconds": time.time() - t0, "peak_gb": peak_gb()}
         path.write_text(json.dumps({"config": config, **info, "results": result}))
         print(config, {k: round(v, 1) for k, v in info.items() if isinstance(v, float)},

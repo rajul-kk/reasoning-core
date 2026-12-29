@@ -23,13 +23,18 @@ def ask(q, style):
             f"{STYLES[style][0]}")
 
 
+def chat(tok, prompt):
+    return tok.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True)
+
+
 def choice(reply, q, style):
     """Index of the first option named after the last 'answer:' or 'answer is'; None if there is none."""
-    reply = reply.replace(q["ask"], "")
+    reply = re.sub(re.escape(q["ask"]), "", reply, flags=re.I)
     reply = re.sub(r"\b(north|south)[ -](east|west)", r"\1\2", reply, flags=re.I)
     tails = [reply[m.end():] for m in re.finditer(r"\banswer(\W{0,4}:| is\b)", reply, re.I)][::-1]
     for tail in tails + ([reply] if style == "direct" else []):
-        found = [(m.start(), i) for i, o in enumerate(q["options"]) if (m := re.search(rf"\b{re.escape(o)}\b", tail, re.I))]
+        found = [(m.start(), i) for i, o in enumerate(q["options"])  # element symbols such as In and As are also words
+                 if (m := re.search(rf"\b{re.escape(o)}\b", tail, re.I if len(o) > 2 else 0))]
         if found:
             return min(found)[1]
     return None
@@ -38,8 +43,7 @@ def choice(reply, q, style):
 @torch.no_grad()
 def replies(model, tok, prompts, limit, batch):
     """Greedy replies, and whether each one ended by itself."""
-    texts = [tok.apply_chat_template([{"role": "user", "content": p}], tokenize=False, add_generation_prompt=True)
-             for p in prompts]
+    texts = [chat(tok, p) for p in prompts]
     out = [None] * len(texts)
     for part in batches(sorted(range(len(texts)), key=lambda i: len(texts[i])), batch):
         x = tok([texts[i] for i in part], return_tensors="pt", padding=True, padding_side="left", add_special_tokens=False)
