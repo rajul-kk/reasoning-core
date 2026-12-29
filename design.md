@@ -1,6 +1,6 @@
 # How small can the reasoning core get? Shrink-curve design
 
-Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B all fail the entry rule when they answer in one word; 7B passes when it writes out its steps. 0.5B has been pruned as a pilot.
+Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B all fail the entry rule when they answer in one word; 7B passes when it writes out its steps. A timing run has scored the full 7B and one pruned copy. 0.5B has been pruned as a pilot.
 
 ## Question and why
 
@@ -204,6 +204,27 @@ answers need their own scoring, calibration text and cost estimate.
 - **Timing run first** (at most 1 GPU hour): the full model, reasoning at 80% and 20%, then random at 90%, in that order. It gives the time and memory of
   calibration, repair and scoring. Its scores join the curve only if the code and settings stay the same.
 - A pruned model can lose the "Answer:" format before it loses the reasoning, as 1.5B shows. Replies without a choice are reported beside every score.
+
+#### Timing run (30 Dec, 57 minutes, stopped at its limit)
+
+Two of the four models finished. 100 questions per score; "no answer" counts replies that name no listed choice, which are scored as wrong.
+
+| Family | Full model | Reasoning, evened, 80% removed | No answer |
+|---|---:|---:|---:|
+| category (used to choose neurons) | 100% | 83% | 10 |
+| swaps (held out) | 91% | 6% | 81 |
+| recall | 100% | 36% | 27 |
+| chain | 100% | 20% | 54 |
+
+- `category` survives and the held-out `swaps` does not. By the table in "Reading the results" that points to a task circuit, not a general core, **at this
+  one level**. The recall and random arms have not run, so nothing says yet that the choice of neurons matters.
+- `category` was also in the calibration text that chose the neurons and fitted the repair, which could explain its survival.
+- `swaps` fails before any tracking: sampled replies cannot copy the objects ("Adam has the b") or repeat one word to the limit. That is lost
+  language, not measured reasoning.
+- **Memory:** 12.7 GB at the peak on a 15 GB GPU. Disk: 38 GB of statistics, with 2.4 TB free.
+- **Time:** scoring took 6 minutes for the full model and 15 for the damaged one, against the 5 to 10 estimated. The first preparation, with calibration, took 19.
+  The 20% model was still unfinished 14 minutes after the previous one. Its steps were not timed apart; reading 38 GB of
+  statistics back for every model is the likely cause.
 
 ### 0.5B pilot: 80% of neurons removed
 
