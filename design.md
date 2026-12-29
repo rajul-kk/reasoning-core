@@ -1,0 +1,162 @@
+# How small can the reasoning core get? Shrink-curve design
+
+Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; no model has been scored yet.
+
+## Question and why
+
+The owner wants to know whether a model's reasoning is much smaller than the weights holding its facts, how small
+it can get, and how much can be removed before reasoning collapses. The prompt was a December 2026 experiment that cut
+about 97% of the expert neurons from a Qwen4 mixture-of-experts model.
+
+We remove MLP neurons step by step from three dense models of one family and plot what happens to recall and to reasoning.
+
+## Goals
+
+1. A recall curve and a reasoning curve against the share of weights removed, for all three models.
+2. The point where each ability is impaired (10% lost) and collapses (50% lost), with uncertainty.
+3. Whether worked examples or supplied facts in the prompt move those points.
+4. A first hint whether the core is a fixed number of neurons or a fixed percentage.
+5. How much the neurons needed for recall and for reasoning overlap.
+
+**Not in this study:** personality (planned as a third curve afterwards), retraining, pruning attention heads,
+individual circuit tracing, a usable small model.
+
+**What would make it a failure even if it runs:** calling a narrow task circuit "the reasoning core", or quoting
+"98% removed" when most of the model's non-MLP weights are still there.
+
+## Approaches considered
+
+| Approach | Trade-off | Decision |
+|---|---|---|
+| Shrink curve on Qwen2.5-0.5B, 1.5B and 7B | One family over a 15x range in weights, shows the collapse point; 1.5B and 7B need Kaggle | **Picked by the owner** |
+| Test the released 2.96B Qwen4 core against its parent | Tests the claim directly; needs Kaggle, gives one point and no curve | Later, if wanted |
+| Train tiny models with controlled facts | Closest to a true minimum; most work, toy reasoning only | Later, if wanted |
+
+## Constraint: what MLP pruning can reach
+
+0.5B and 1.5B are computed from the cached configs, and the totals match the weight files. 7B is computed from the
+published architecture values, read from configs of fine-tuned copies; check them against the official file before use.
+
+| | 0.5B | 1.5B | 7B |
+|---|---:|---:|---:|
+| Total weights | 494.0M | 1,543.7M | 7,615.6M |
+| MLP weights | 313.8M (63.5%) | 1,156.1M (74.9%) | 5,703.2M (74.9%) |
+| Attention weights | 44.1M | 154.2M | 822.2M |
+| Embedding weights | 136.1M | 233.4M | 1,090.0M (input and output) |
+| MLP neurons | 116,736 | 250,880 | 530,432 |
+| Model left after removing 98% of neurons | 37.8% | 26.6% | 26.6% |
+| Model left after removing all neurons | 36.5% | 25.1% | 25.1% |
+
+So every plot reports the share of neurons removed **and** the total weights left. If reasoning survives near 100%
+removal, the limit lies in attention, and pruning heads becomes the next study.
+
+## Tasks
+
+All are multiple choice with four equally plausible options, so chance is 25%. The score is whether the model gives
+the correct option the highest probability. Position, name and length shortcuts are balanced, and simple shortcut
+rules such as "pick the last name mentioned" must score near chance.
+
+| | No recall needed | Recall needed |
+|---|---|---|
+| **One step** | Look up a stated made-up fact | Recall a real fact |
+| **Multi-step** | Reason over made-up facts, 2-4 steps | Chain two real facts |
+
+Reasoning families:
+
+- **Used to choose neurons:** ordering chains; category rules ("every wug is a blicket").
+- **Held out, never used to choose neurons:** tracking swapped objects; combining spatial directions.
+
+Only performance on the held-out families counts as evidence for a *general* core. If the used families survive and
+the held-out ones do not, we found task circuits.
+
+Prompt conditions:
+
+- No examples.
+- Four worked examples, from the same family but with different names and answers.
+- For chained real facts only: the needed facts supplied in the prompt. If this rescues the score, the loss was
+  knowledge, not reasoning.
+
+About 200 test questions per family and condition. Names and facts in the test set never appear in the data used to
+choose neurons or in the worked examples.
+
+## Removing neurons
+
+- **Score:** a neuron's average activation size times the size of its output weights, measured on a separate set of
+  calibration prompts.
+- **Levels removed:** 0, 20, 40, 60, 70, 80, 90, 95, 98, 99 and 100%.
+
+| Arm | Keeps | What it tells us |
+|---|---|---|
+| Reasoning | Neurons ranked highest on reasoning prompts | How small the reasoning core can get |
+| Recall | Neurons ranked highest on fact prompts | Whether the split works in both directions |
+| Random, 3 seeds | Random neurons, same number per layer as the reasoning arm | Whether the choice of neurons matters |
+
+- **Repair:** the output weights of the kept neurons are refitted once by ridge regression, as in the Qwen4 experiment.
+  All arms use the same half-reasoning, half-recall calibration text. There is no gradient training.
+- The reasoning arm is also run without repair at 80, 95 and 99%, to show how much the repair contributes.
+
+## Reading the results
+
+Retained ability = (accuracy - 25%) / (full model accuracy - 25%).
+
+- **Impaired:** retained ability falls below 90%. **Collapsed:** below 50%. **Gone:** cannot be told apart from chance.
+- Uncertainty comes from resampling the questions; the random arm also shows its spread over seeds.
+- "Core size" always means "enough under this method". It is an upper bound; it never shows that smaller is impossible.
+
+| Result | Meaning |
+|---|---|
+| Reasoning outlasts recall in the reasoning arm, including held-out families, and beats random | Supports a compact, reusable core |
+| Reasoning and recall fall together in every arm | Intertwined at the neuron level, or this method cannot separate them |
+| Only the used families survive | Task circuits, not a general core |
+| Random does as well as the reasoning arm | Redundancy, not a specific core |
+| Recall arm keeps recall but loses reasoning, and the reasoning arm does the reverse | Strongest evidence for separation |
+
+For fixed size versus fixed percentage, compare the collapse point of the three models in neurons kept and in percent
+kept. Neuron counts span only 4.5x and neurons are wider in bigger models, so weights kept are compared too. Three
+models of one family can support an answer, not settle it.
+
+Predictions, written before any run: recall falls first; worked examples help more at moderate than extreme removal;
+reasoning collapses well before 98% in these dense models; the two neuron sets overlap substantially.
+
+## Order of work
+
+1. **Can the models do it?** Score the full models on every family, smallest first. Continue with a model only if it reaches 50% on
+   at least two reasoning families, one of them held out. Families under 50% are reported but not used for the curve.
+   7B is the main model; 0.5B is for building and debugging, and joins the curve only if it passes. If 7B fails, stop
+   and come back to the owner.
+2. **Pilot.** The 0.5B model at 0, 80 and 100%, checking that 0% exactly reproduces the original model and measuring
+   time and peak RAM.
+3. **Full curve** on 0.5B, then 1.5B, then 7B. Before each Kaggle run: a parity check against the local 0.5B result, a
+   cost estimate from the previous size, and the owner's go-ahead.
+4. **Report:** curves, collapse table, overlap table and limits.
+
+## Running it
+
+- PyTorch and transformers are already installed; nothing new is needed.
+- Only 1.5 GB of the 15.7 GB RAM was free at the time of writing. The 0.5B weights alone take about 1 GB at 16-bit and
+  2 GB at 32-bit; the 1.5B weights take about 3 GB and 6 GB. Runs wait for a RAM slot and never stop other jobs.
+- Each pruned model saves its result as it finishes, so an interrupted run resumes. Pruned weights are not saved.
+- 1.5B and 7B run on Kaggle. 7B is about 15.2 GB at 16-bit, so it is split over two T4s. It is not compressed to
+  4-bit, because that would mix a second kind of damage into the pruning result.
+- Outputs stay on D:.
+
+## Limits
+
+- Even 7B reasons weakly next to large models, so this measures simple reasoning.
+- Dense models may have less spare capacity than the mixture-of-experts model that prompted this.
+- Multiple choice does not test long written reasoning.
+- Another way of choosing neurons could find a smaller core.
+
+## Calls made for the owner
+
+The 10% and 50% thresholds, the four reasoning families, 200 questions per condition, the 50% entry rule, the
+neuron score, the repair step, and leaving personality for the next study.
+
+Design lints applied: A4 (same questions in every arm), A10 (cost measured before the full run), A17 (resume per
+model), A31 (spread measured on the same score), A37 (claims name what they leave out).
+
+## Sources
+
+- Qwen4 experiment: https://github.com/ParkingSoman/Cale_Experimentation
+- Recall fails before in-context learning when dense models are pruned: https://arxiv.org/abs/2310.04680
+- Overlap between memory and reasoning components: https://www.alphaxiv.org/abs/2612.language-model-memory-reasoning-core

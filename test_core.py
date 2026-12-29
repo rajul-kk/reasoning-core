@@ -1,0 +1,196 @@
+"""python -m pytest -q test_core.py"""
+import functools
+import re
+from collections import Counter
+
+import pytest
+import torch
+from transformers import AutoTokenizer, Qwen2Config, Qwen2ForCausalLM
+
+import prune
+import tasks
+
+TOK = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct", local_files_only=True)
+
+
+@functools.cache
+def tokens(s):
+    return TOK(" " + s, add_special_tokens=False)["input_ids"]
+
+
+def first(s):
+    return tokens(s)[0]
+
+
+SYNTHETIC = [f for f in tasks.FAMILIES if f not in ("recall", "chain")]
+
+
+@pytest.mark.parametrize("family", tasks.FAMILIES)
+def test_options_are_distinct_and_answers_balanced(family):
+    qs = tasks.make(family, "test", 2000, 0, first)
+    for q in qs:
+        assert len(q["options"]) == 4 and len({first(o) for o in q["options"]}) == 4
+        if family in SYNTHETIC:
+            assert all(len(tokens(o)) == 1 for o in q["options"])
+    place = Counter(q["answer"] for q in qs)
+    assert all(abs(place[i] / len(qs) - 0.25) < 0.12 for i in range(4))
+
+
+@pytest.mark.parametrize("family", SYNTHETIC)
+def test_shortcuts_score_near_chance(family):
+    qs = tasks.make(family, "test", 3000, 0, first)
+    hits = Counter()
+    for q in qs:
+        words = re.findall(r"\w+", q["text"])
+        at = {o: [i for i, w in enumerate(words) if w == o] for o in q["options"]}
+        right = q["options"][q["answer"]]
+        if family == "directions":
+            seen = {w for w in words if w in ("north", "south", "east", "west")}
+            fits = [o for o in q["options"] if o[:5] in seen and o[5:] in seen]
+            hits["words as stated"] += (right in fits) / len(fits)
+            hits["one fixed answer"] += right == "northeast"
+            continue
+        assert len({len(v) for v in at.values()}) == 1, "options differ in how often they are mentioned"
+        hits["first mentioned"] += right == min(at, key=lambda o: at[o][0])
+        hits["last mentioned"] += right == max(at, key=lambda o: at[o][-1])
+        hits["alphabetical"] += right == min(at)
+        if "first" in q:
+            hits["never moved"] += right == q["first"]
+        asked = [w for w in re.findall(r"\w+", q["ask"]) if w not in q["options"] and w in words and w[0].isupper()]
+        if asked and family == "category":
+            spot = words.index(asked[0])
+            hits["nearest to the asked name"] += right == min(at, key=lambda o: min(abs(i - spot) for i in at[o]))
+    assert hits and all(v / len(qs) < 0.35 for v in hits.values()), {k: round(v / len(qs), 3) for k, v in hits.items()}
+
+
+def solve_ordering(q):
+    above = {(a, b) if w in ("taller", "older", "faster", "heavier") else (b, a)
+             for a, w, b in re.findall(r"(\w+) is (\w+) than (\w+)", q["text"])}
+    rank = {o: 0 for o in q["options"]}
+    for _ in range(6):
+        above |= {(a, d) for a, b in above for c, d in above if b == c}
+    rank = {o: sum((x, o) in above for x in q["options"]) for o in q["options"]}
+    word = re.search(r"the ((?:second )?\w+) is$", q["ask"]).group(1)
+    top = word.split()[-1] in ("tallest", "oldest", "fastest", "heaviest")
+    want = (1 if "second" in word else 0) if top else (2 if "second" in word else 3)
+    return next(o for o, r in rank.items() if r == want)
+
+
+def solve_category(q):
+    is_a = dict(re.findall(r"(\w+) is a (\w+)\.", q["text"]))
+    color = {k: c for k, c in re.findall(r"Every (\w+) is (\w+)\.", q["text"]) if c != "a"}
+    x = re.search(r"of (\w+) is$", q["ask"]).group(1)
+    while x not in color:
+        x = is_a[x]
+    return color[x]
+
+
+def solve_swaps(q):
+    has = dict(re.findall(r"start, (\w+) has the (\w+)", q["text"]))
+    for a, b in re.findall(r"Then (\w+) and (\w+) swap", q["text"]):
+        has[a], has[b] = has[b], has[a]
+    return has[re.search(r"end, (\w+) has", q["ask"]).group(1)]
+
+
+def solve_directions(q):
+    step = {"north": (0, 1), "south": (0, -1), "east": (1, 0), "west": (-1, 0)}
+    links = re.findall(r"The (\w+) is (\w+) of the (\w+)", q["text"])
+    start, end = re.search(r"from the (\w+), the (\w+) is", q["ask"]).groups()
+    at = {start: (0, 0)}
+    for _ in links:
+        for a, w, b in links:
+            dx, dy = step[w]
+            if b in at:
+                at[a] = (at[b][0] + dx, at[b][1] + dy)
+            elif a in at:
+                at[b] = (at[a][0] - dx, at[a][1] - dy)
+    x, y = at[end]
+    return ("north" if y > 0 else "south") + ("east" if x > 0 else "west")
+
+
+def solve_lookup(q):
+    return dict(re.findall(r"The (\w+) belongs to (\w+)", q["text"]))[re.search(r"of the (\w+) is$", q["ask"]).group(1)]
+
+
+@pytest.mark.parametrize("family", SYNTHETIC)
+def test_answers_follow_from_the_text(family):
+    for q in tasks.make(family, "test", 500, 1, first):
+        assert globals()[f"solve_{family}"](q) == q["options"][q["answer"]], q
+
+
+def test_chain_answers_match_the_given_facts():
+    for q in tasks.make("chain", "test", 500, 0, first):
+        inside = dict(re.findall(r"The city of ([^.]+?) is in ([^.]+)\.", q["given"]))
+        capital = dict(re.findall(r"The capital of ([^.]+?) is ([^.]+)\.", q["given"]))
+        city = re.search(r"city of (.+) is$", q["ask"]).group(1)
+        assert capital[inside[city]] == q["options"][q["answer"]]
+
+
+def test_splits_share_no_names_or_facts():
+    for key in tasks.pools("test"):
+        a, b, c = ({str(x) for x in tasks.pools(s)[key]} for s in tasks.SPLITS)
+        assert not (a & b or a & c or b & c) and min(map(len, (a, b, c))) >= 4, key
+
+
+def test_suite_reuses_the_same_questions_in_every_condition():
+    s = tasks.suite(40, 0, first)
+    for family in tasks.FAMILIES:
+        assert [r[2] for r in s[family, "no examples"]] == [r[2] for r in s[family, "examples"]]
+        assert all(r[0].count("\n\n") == 4 for r in s[family, "examples"])
+
+
+@pytest.fixture(scope="module")
+def tiny():
+    torch.manual_seed(0)
+    return Qwen2ForCausalLM(Qwen2Config(vocab_size=len(TOK), hidden_size=32, intermediate_size=64, num_hidden_layers=3,
+                                        num_attention_heads=4, num_key_value_heads=2, tie_word_embeddings=True)).eval()
+
+
+@pytest.fixture(scope="module")
+def calibrated(tiny, tmp_path_factory):
+    cache = tmp_path_factory.mktemp("cache")
+    docs = {d: [torch.tensor(TOK(x)["input_ids"]) for x in tasks.calibration(d, 4, 0, first)] for d in ("reasoning", "recall")}
+    return cache, docs, prune.rankings(tiny, prune.calibrate(tiny, docs, cache))
+
+
+def test_zero_percent_is_the_original_and_hundred_removes_the_mlp(tiny, calibrated):
+    cache, _, scores = calibrated
+    x = torch.arange(50)[None]
+    before, originals = tiny(x).logits.detach(), [m.down_proj.weight.detach().clone() for m in prune.mlps(tiny)]
+    prune.apply(tiny, originals, prune.kept(scores, "reasoning", 0), cache, True)
+    assert torch.equal(tiny(x).logits, before)
+    prune.apply(tiny, originals, prune.kept(scores, "reasoning", 100), cache, True)
+    assert all(not m.down_proj.weight.any() for m in prune.mlps(tiny))
+    prune.apply(tiny, originals, prune.kept(scores, "reasoning", 0), cache, True)
+    assert torch.equal(tiny(x).logits, before)
+
+
+def test_masks_have_the_right_size_and_random_matches_layers(calibrated):
+    _, _, scores = calibrated
+    a, r, s = (prune.kept(scores, arm, 80) for arm in ("reasoning", "random0", "random1"))
+    assert a.sum() == r.sum() == 192 - round(192 * 0.8)
+    assert torch.equal(a.sum(1), r.sum(1)) and not torch.equal(r, s)
+    assert set(a.flatten().nonzero().flatten().tolist()) == set(scores["reasoning"].flatten().topk(int(a.sum())).indices.tolist())
+
+
+def test_refit_lowers_the_output_error(tiny, calibrated):
+    cache, docs, scores = calibrated
+    mlp, keep = prune.mlps(tiny)[1], prune.kept(scores, "random0", 50)[1]
+    w, seen = mlp.down_proj.weight.detach().clone(), []
+    handle = mlp.down_proj.register_forward_pre_hook(lambda _, a: seen.append(a[0].detach().reshape(-1, 64)))
+    tiny(docs["reasoning"][0][None])
+    handle.remove()
+    h = seen[0]
+    error = lambda v: (h @ v.T - h @ w.T).pow(2).mean().item()
+    fixed = prune.refit(w, torch.load(cache / "gram_1.pt"), keep)
+    assert not fixed[:, ~keep].any() and error(fixed) < 0.8 * error(w * keep)
+
+
+def test_shared_examples_and_padding_do_not_change_scores(tiny):
+    rows = tasks.suite(6, 0, first, ["ordering", "recall"])
+    for key, part in rows.items():
+        got = prune.option_scores(tiny, TOK, part, 4)
+        for (prefix, prompt, q), s in zip(part, got):
+            ids = TOK(prefix, add_special_tokens=False)["input_ids"] + TOK(prompt, add_special_tokens=False)["input_ids"]
+            want = tiny(torch.tensor([ids])).logits[0, -1].log_softmax(-1)
+            assert torch.allclose(torch.tensor(s), torch.stack([want[first(o)] for o in q["options"]]), atol=1e-3), key
