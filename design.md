@@ -130,6 +130,21 @@ reasoning collapses well before 98% in these dense models; the two neuron sets o
    cost estimate from the previous size, and the owner's go-ahead.
 4. **Report:** curves, collapse table, overlap table and limits.
 
+### Step 1 so far: unpruned 0.5B, 200 questions each (139 for chained facts)
+
+| Family | No examples | Four examples |
+|---|---:|---:|
+| ordering | 26% | 22% |
+| category | 23% | 26% |
+| swaps | 22% | 29% |
+| directions | 25% | 25% |
+| lookup | 34% | 51% |
+| recall | 96% | 97% |
+| chained facts | 69% | 91% (88% with the facts given) |
+
+All four reasoning families are at chance (25%, about 6 points either way), so 0.5B fails the entry rule and stays a debugging model.
+Its pilot uses lookup, recall and chained facts only.
+
 ## Running it
 
 - PyTorch and transformers are already installed; nothing new is needed.
