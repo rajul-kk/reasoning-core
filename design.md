@@ -164,6 +164,14 @@ scores within 1.5 points.
 fail the entry rule, so no reasoning curve is run until the owner chooses new questions or another way of answering.**
 The model must give its answer as the next word, with no room to work it out, which may be what limits it; this is untested.
 
+### Written-out answers (rules written before the run)
+
+`worked.py` asks 7B and 1.5B the same reasoning questions in chat form, with the options listed: once for the choice only, once with room to
+work out the steps (up to 768 tokens). The entry rule stays as it is and is applied to the second. Replies that name no final choice count as
+wrong and are reported, as are replies that were cut off. A pass resting on `directions` alone is weak, because reading one axis already scores 50%:
+its 2- and 3-step scores are reported apart. A pass allows planning a curve, not running it: `prune.py` scores one token, so written
+answers need their own scoring, calibration text and cost estimate.
+
 ### 0.5B pilot: 80% of neurons removed
 
 100 questions per score, one seed, 30 calibration documents. Scores are with four examples; chance is 25%, about 9 points either way.

@@ -10,6 +10,7 @@ from transformers import AutoTokenizer, Qwen2Config, Qwen2ForCausalLM
 
 import prune
 import tasks
+import worked
 
 TOK = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct", local_files_only=True)
 
@@ -242,3 +243,37 @@ def test_even_ranking_ignores_layer_size(calibrated):
     for arm in ("reasoning-even", "recall-even", "random0-even"):
         assert torch.equal(prune.kept(scores, arm, 80), prune.kept(calibrated[2], arm, 80))
     assert not torch.equal(prune.kept(scores, "reasoning", 80), prune.kept(calibrated[2], "reasoning", 80))
+
+
+@pytest.mark.parametrize("reply, style, expected", [
+    ("Diana is tall.\n**Answer:** Diana", "steps", 1),
+    ("Answer: Luke? No.\nSo the answer is **Ian**.", "steps", 3),
+    ("Answer: Ian. That answer follows from the chain.", "steps", 3),
+    ("Dianas and Luke, but it never says which", "steps", None),
+    ("Rachel", "direct", 2),
+    ("Answer: Among Luke, Diana, Rachel and Ian, the tallest is Ian.", "steps", 3),
+    ("Among Luke, Diana, Rachel and Ian, the tallest is Ian.", "direct", 3),
+    ("**Answer**: Rachel, who is taller than Luke", "steps", 2),
+    ("To answer this, start with Luke, who is taller than", "steps", None),
+])
+def test_choice_reads_the_final_answer(reply, style, expected):
+    q = {"ask": "Among Luke, Diana, Rachel and Ian, the tallest is", "options": ["Luke", "Diana", "Rachel", "Ian"]}
+    assert worked.choice(reply, q, style) == expected
+
+
+def test_choice_reads_split_directions():
+    q = {"ask": "Seen from the mill, the park is to the", "options": ["northeast", "northwest", "southeast", "southwest"]}
+    assert worked.choice("Answer: north-west", q, "steps") == 1
+
+
+def test_the_question_lists_its_options_without_marking_the_answer():
+    for family in worked.REASONING:
+        q = tasks.make(family, "test", 1, 0, first)[0]
+        moved = {**q, "answer": (q["answer"] + 1) % 4}
+        assert worked.ask(q, "steps") == worked.ask(moved, "steps")
+        assert ", ".join(q["options"]) in worked.ask(q, "steps")
+
+
+def test_replies_do_not_depend_on_the_batch(tiny):
+    prompts = ["Hi", "A much longer question than the first one", "Who is tall?"]
+    assert worked.replies(tiny, TOK, prompts, 5, 3) == worked.replies(tiny, TOK, prompts, 5, 1)
