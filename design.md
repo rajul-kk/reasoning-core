@@ -145,6 +145,33 @@ reasoning collapses well before 98% in these dense models; the two neuron sets o
 All four reasoning families are at chance (25%, about 6 points either way), so 0.5B fails the entry rule and stays a debugging model.
 Its pilot uses lookup, recall and chained facts only.
 
+### 0.5B pilot: 80% of neurons removed
+
+100 questions per score, one seed, 30 calibration documents. Scores are with four examples; chance is 25%, about 9 points either way.
+"Evened" divides each neuron's score by its layer's mean before ranking.
+
+| Neurons kept | Lookup | Recall | Chain | Chain, facts given |
+|---|---:|---:|---:|---:|
+| All | 53% | 98% | 90% | 87% |
+| Reasoning, evened | 37% | 68% | 48% | 40% |
+| Recall, evened | 46% | 64% | 32% | 47% |
+| Reasoning | 21% | 27% | 26% | 23% |
+| Recall | 24% | 27% | 27% | 29% |
+| Random | 26% | 21% | 29% | 29% |
+| Random, evened | 17% | 24% | 25% | 25% |
+| Reasoning, evened, no repair | 29% | 28% | 25% | 25% |
+| None | 19% | 27% | 19% | 26% |
+
+- The original ranking fails because it empties the early layers: the reasoning set keeps 37 to 70 of 4,864 neurons in each of the first
+  four, against 704 to 964 when evened. Scores are not comparable between layers.
+- Evened reasoning beats evened random on all four scores (paired p from 1e-7 to 0.024). Without the repair step it is near
+  chance.
+- The two evened sets share 57% of their neurons (two random picks would share about 20%). The reasoning set is ahead on chain
+  (22 questions won, 6 lost, p = 0.004) but not with the facts given (16 to 23, p = 0.34), nor clearly behind on recall or lookup.
+  This does not show separate sets. Its calibration text is also in question form and the recall text is not, which could explain
+  the chain result.
+- 0.5B fails the entry rule, so nothing here says how small a reasoning core is.
+
 ## Running it
 
 - PyTorch and transformers are already installed; nothing new is needed.
