@@ -54,13 +54,39 @@ def test_shortcuts_score_near_chance(family):
         hits["first mentioned"] += right == min(at, key=lambda o: at[o][0])
         hits["last mentioned"] += right == max(at, key=lambda o: at[o][-1])
         hits["alphabetical"] += right == min(at)
-        if "first" in q:
-            hits["never moved"] += right == q["first"]
+        if family == "ordering":
+            score = Counter()
+            for x, w, y in re.findall(r"(\w+) is (\w+) than (\w+)", q["text"]):
+                up = 1 if w in ("taller", "older", "faster", "heavier") else -1
+                score[x] += up
+                score[y] -= up
+            best = max if re.search("tallest|oldest|fastest|heaviest", q["ask"]) else min
+            fits = [o for o in at if score[o] == best(score[x] for x in at)]
+            hits["most comparisons won"] += (right in fits) / len(fits)
+        if family == "swaps":
+            who = re.search(r"end, (\w+) has", q["ask"]).group(1)
+            start = dict(re.findall(r"start, (\w+) has the (\w+)", q["text"]))
+            moves = re.findall(r"Then (\w+) and (\w+) swap", q["text"])
+            partner = [y if x == who else x for x, y in moves if who in (x, y)][-1]
+            hits["never moved"] += right == start[who]
+            hits["last partner's first object"] += right == start[partner]
         asked = [w for w in re.findall(r"\w+", q["ask"]) if w not in q["options"] and w in words and w[0].isupper()]
         if asked and family == "category":
             spot = words.index(asked[0])
             hits["nearest to the asked name"] += right == min(at, key=lambda o: min(abs(i - spot) for i in at[o]))
     assert hits and all(v / len(qs) < 0.35 for v in hits.values()), {k: round(v / len(qs), 3) for k, v in hits.items()}
+
+
+def test_three_step_directions_need_the_middle_statement():
+    for q in tasks.make("directions", "test", 2000, 0, first):
+        ends = re.search(r"from the (\w+), the (\w+) is", q["ask"]).groups()
+        outer = [w for x, w, y in re.findall(r"The (\w+) is (\w+) of the (\w+)", q["text"]) if x in ends or y in ends]
+        assert q["steps"] == 2 or len({w in ("north", "south") for w in outer}) == 1, q
+
+
+def test_every_example_set_is_used():
+    s = tasks.suite(200, 0, first)
+    assert all(len({r[0] for r in s[f, "examples"]}) == 4 for f in tasks.FAMILIES)
 
 
 def solve_ordering(q):

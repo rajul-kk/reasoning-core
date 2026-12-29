@@ -139,12 +139,18 @@ reasoning collapses well before 98% in these dense models; the two neuron sets o
 - 1.5B and 7B run on Kaggle. 7B is about 15.2 GB at 16-bit, so it is split over two T4s. It is not compressed to
   4-bit, because that would mix a second kind of damage into the pruning result.
 - Outputs stay on D:.
+- Before 7B: calibration as written needs about 8.6 GB of extra GPU memory and 40 GB of disk, and 16-bit `bfloat16` is slow
+  on a T4. Hold one layer at a time, avoid saving every matrix, and use `float16`.
 
 ## Limits
 
 - Even 7B reasons weakly next to large models, so this measures simple reasoning.
 - Dense models may have less spare capacity than the mixture-of-experts model that prompted this.
 - Multiple choice does not test long written reasoning.
+- In `ordering`, the top and bottom questions need only one lookup once the listed names are known; the middle ones
+  need the chain. Report the two apart.
+- In `directions`, reading only one axis already scores 50%, so the 50% entry rule says little for that family.
+- Country, city and symbol answers can be several tokens long; only the first, which differs between options, is scored.
 - Another way of choosing neurons could find a smaller core.
 
 ## Calls made for the owner

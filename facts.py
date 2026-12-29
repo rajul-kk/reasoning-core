@@ -30,10 +30,10 @@ Lithuania|europe|Vilnius|Kaunas,Klaipeda
 Estonia|europe|Tallinn|Tartu
 Iceland|europe|Reykjavik|Akureyri
 Albania|europe|Tirana|Durres
-Belarus|europe|Minsk|Brest,Gomel
+Belarus|europe|Minsk|Gomel,Vitebsk
 England|europe|London|Manchester,Liverpool,Leeds,Bristol
 Scotland|europe|Edinburgh|Glasgow,Aberdeen,Dundee
-Wales|europe|Cardiff|Swansea,Newport
+Wales|europe|Cardiff|Swansea,Wrexham
 Japan|asia|Tokyo|Osaka,Kyoto,Nagoya,Hiroshima
 China|asia|Beijing|Shanghai,Guangzhou,Shenzhen,Chengdu
 India|asia|New Delhi|Mumbai,Chennai,Kolkata,Bangalore
@@ -68,9 +68,9 @@ Kenya|africa|Nairobi|Mombasa,Kisumu
 Ethiopia|africa|Addis Ababa|Dire Dawa,Gondar
 Nigeria|africa|Abuja|Lagos,Kano,Ibadan
 Ghana|africa|Accra|Kumasi,Tamale
-Senegal|africa|Dakar|Saint-Louis,Touba
+Senegal|africa|Dakar|Thies,Touba
 Uganda|africa|Kampala|Entebbe,Jinja
-Rwanda|africa|Kigali|Butare
+Rwanda|africa|Kigali|Huye
 Sudan|africa|Khartoum|Port Sudan,Omdurman
 Zimbabwe|africa|Harare|Bulawayo
 Zambia|africa|Lusaka|Livingstone,Ndola
@@ -78,25 +78,24 @@ Angola|africa|Luanda|Benguela,Lobito
 Mozambique|africa|Maputo|Beira,Nampula
 Libya|africa|Tripoli|Benghazi,Misrata
 Mali|africa|Bamako|Timbuktu,Gao
-Somalia|africa|Mogadishu|Hargeisa,Kismayo
+Somalia|africa|Mogadishu|Kismayo,Baidoa
 Madagascar|africa|Antananarivo|Toamasina
 Cameroon|africa|Yaounde|Douala
 Canada|america|Ottawa|Toronto,Vancouver,Montreal,Calgary
-the United States|america|Washington|Chicago,Houston,Seattle,Boston
 Cuba|america|Havana|Santiago de Cuba
 Jamaica|america|Kingston|Montego Bay
 Brazil|america|Brasilia|Sao Paulo,Rio de Janeiro,Salvador
 Argentina|america|Buenos Aires|Rosario,Mendoza
 Chile|america|Santiago|Valparaiso,Antofagasta
 Peru|america|Lima|Cusco,Arequipa
-Colombia|america|Bogota|Medellin,Cali,Cartagena
+Colombia|america|Bogota|Medellin,Cali
 Venezuela|america|Caracas|Maracaibo
-Ecuador|america|Quito|Guayaquil,Cuenca
+Ecuador|america|Quito|Guayaquil,Ambato
 Uruguay|america|Montevideo|Salto
 Paraguay|america|Asuncion|Encarnacion
 Honduras|america|Tegucigalpa|San Pedro Sula
-Nicaragua|america|Managua|Granada
-Australia|oceania|Canberra|Sydney,Melbourne,Brisbane,Perth
+Nicaragua|america|Managua|Masaya
+Australia|oceania|Canberra|Sydney,Melbourne,Brisbane,Adelaide
 New Zealand|oceania|Wellington|Auckland,Christchurch,Dunedin
 Fiji|oceania|Suva|Nadi
 Papua New Guinea|oceania|Port Moresby|Lae

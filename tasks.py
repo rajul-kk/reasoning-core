@@ -50,11 +50,11 @@ def item(rng, family, text, ask, options, answer, **extra):
 
 
 def ordering(rng, p):
-    """A > B > C > D plus one unlisted person at each end, so every listed name is mentioned twice."""
-    *chain, low, high = rng.sample(p["names"], 6)
+    """high > A > B > C > D > low, with high and low unlisted, so every listed name wins one comparison and loses one."""
+    high, *chain, low = line = rng.sample(p["names"], 6)
     more, less, most, least = rng.choice(RELATIONS)
     said = []
-    for a, b in [*pairwise(chain), (chain[0], low), (high, chain[3])]:
+    for a, b in pairwise(line):
         said.append(f"{a} is {more} than {b}." if rng.random() < 0.5 else f"{b} is {less} than {a}.")
     rng.shuffle(said)
     rank = rng.randrange(4)
@@ -80,30 +80,30 @@ def category(rng, p):
 
 
 def swaps(rng, p):
-    """The asked person's first object is the answer a quarter of the time."""
+    """A quarter of the answers are the asked person's first object, a quarter the last swap partner's first object."""
     people, things = rng.sample(p["names"], 4), rng.sample(p["things"], 4)
-    who, back = rng.randrange(4), rng.random() < 0.25
+    who, source = rng.randrange(4), rng.choice(("own", "partner", "other", "other"))
     while True:
         n = rng.choice((2, 3, 4))
         moves = [rng.sample(range(4), 2) for _ in range(n)]
         holds = list(range(4))
         for a, b in moves:
             holds[a], holds[b] = holds[b], holds[a]
-        if any(who in m for m in moves) and (holds[who] == who) == back:
+        mine = [m for m in moves if who in m]
+        if mine and source == {who: "own", sum(mine[-1]) - who: "partner"}.get(holds[who], "other"):
             break
     said = [f"At the start, {people[i]} has the {things[i]}." for i in rng.sample(range(4), 4)]
     said += [f"Then {people[a]} and {people[b]} swap what they have." for a, b in moves]
-    return item(rng, "swaps", " ".join(said), f"At the end, {people[who]} has the", things, things[holds[who]],
-                steps=n, first=things[who])
+    return item(rng, "swaps", " ".join(said), f"At the end, {people[who]} has the", things, things[holds[who]], steps=n)
 
 
 def directions(rng, p):
-    """A path with one vertical and one horizontal heading; each statement is worded from a random side."""
+    """A path with one vertical and one horizontal heading, worded from random sides; at 3 steps the middle one turns."""
     n = rng.choice((2, 3))
     places = rng.sample(p["places"], n + 1)
     ns, ew = rng.choice((1, -1)), rng.choice((1, -1))
-    axes = ["ns", "ew"] + [rng.choice(("ns", "ew"))] * (n - 2)
-    rng.shuffle(axes)
+    axes = rng.sample(("ns", "ew"), 2)
+    axes += axes[:n - 2]
     word = {("ns", 1): "north", ("ns", -1): "south", ("ew", 1): "east", ("ew", -1): "west"}
     said = []
     for a, b, axis in zip(places, places[1:], axes):
@@ -220,9 +220,10 @@ def suite(n, seed, first, families=FAMILIES):
     out = defaultdict(list)
     for family in families:
         shots = shot_sets(family, seed, first)
-        for i, q in enumerate(make(family, "test", n, seed, first)):
+        questions = make(family, "test", n, seed, first)
+        for i, q in enumerate(questions):
             out[family, "no examples"].append(("", render(q), q))
-            out[family, "examples"].append((shots[i * len(shots) // n], render(q), q))
+            out[family, "examples"].append((shots[i * len(shots) // len(questions)], render(q), q))
             if family == "chain":
                 out[family, "facts given"].append(("", render(q, given=True), q))
     return dict(out)

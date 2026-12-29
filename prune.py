@@ -185,7 +185,8 @@ def main():
 
     model = AutoModelForCausalLM.from_pretrained(args.model, dtype=getattr(torch, args.dtype), low_cpu_mem_usage=True,
                                                  device_map="auto" if torch.cuda.is_available() else None).eval()
-    cache, scores, originals = out / "cache", None, None
+    cache, scores = out / "cache", None
+    originals = [m.down_proj.weight.detach().cpu().clone() for m in mlps(model)]
     for config in args.configs:
         arm, percent = config.split(":")
         path = out / f"{arm}_{percent}.json"
@@ -195,29 +196,27 @@ def main():
         t0 = time.time()
         percent = float(percent)
         info = {}
-        if arm != "none" or percent:
-            originals = originals or [m.down_proj.weight.detach().cpu().clone() for m in mlps(model)]
-            if arm == "none":
-                if percent != 100:
-                    raise SystemExit("the 'none' arm is only for 0 and 100 percent")
-                mask = torch.zeros(len(originals), originals[0].shape[1], dtype=torch.bool)
-            else:
-                if scores is None:
-                    if not (cache / "means.pt").exists():
-                        docs = {}
-                        for d in ("reasoning", "recall"):
-                            ids = [tok(x, add_special_tokens=False, return_tensors="pt")["input_ids"][0]
-                                   for x in tasks.calibration(d, args.docs, args.seed, first)]
-                            docs[d] = [x.to(model.get_input_embeddings().weight.device) for x in ids]
-                        apply(model, originals, torch.ones(len(originals), originals[0].shape[1], dtype=torch.bool), cache, False)
-                        calibrate(model, docs, cache)
-                        info["calibration_tokens"] = {d: sum(x.numel() for x in v) for d, v in docs.items()}
-                    apply(model, originals, torch.ones(len(originals), originals[0].shape[1], dtype=torch.bool), cache, False)
-                    scores = rankings(model, torch.load(cache / "means.pt"))
-                mask = kept(scores, arm.removesuffix("-raw"), percent)
-                torch.save(mask, out / f"{arm}_{percent:g}.mask.pt")
-            info["kept_per_layer"] = mask.sum(1).tolist()
-            apply(model, originals, mask, cache, not arm.endswith("-raw"))
+        everything = torch.ones(len(originals), originals[0].shape[1], dtype=torch.bool)
+        if arm == "none":
+            if percent not in (0, 100):
+                raise SystemExit("the 'none' arm is only for 0 and 100 percent")
+            mask = everything if percent == 0 else ~everything
+        else:
+            if scores is None:
+                apply(model, originals, everything, cache, False)
+                if not (cache / "means.pt").exists():
+                    docs = {}
+                    for d in ("reasoning", "recall"):
+                        ids = [tok(x, add_special_tokens=False, return_tensors="pt")["input_ids"][0]
+                               for x in tasks.calibration(d, args.docs, args.seed, first)]
+                        docs[d] = [x.to(model.get_input_embeddings().weight.device) for x in ids]
+                    calibrate(model, docs, cache)
+                    info["calibration_tokens"] = {d: sum(x.numel() for x in v) for d, v in docs.items()}
+                scores = rankings(model, torch.load(cache / "means.pt"))
+            mask = kept(scores, arm.removesuffix("-raw"), percent)
+            torch.save(mask, out / f"{arm}_{percent:g}.mask.pt")
+        info["kept_per_layer"] = mask.sum(1).tolist()
+        apply(model, originals, mask, cache, not arm.endswith("-raw"))
         info["prepare_seconds"] = time.time() - t0
         t0 = time.time()
         result = evaluate(model, tok, questions, args.batch)
