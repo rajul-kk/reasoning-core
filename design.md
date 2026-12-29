@@ -147,8 +147,10 @@ reasoning collapses well before 98% in these dense models; the two neuron sets o
 - Even 7B reasons weakly next to large models, so this measures simple reasoning.
 - Dense models may have less spare capacity than the mixture-of-experts model that prompted this.
 - Multiple choice does not test long written reasoning.
-- In `ordering`, counting comparisons with unlisted people still scores 31%, and top and bottom questions can need less of
-  the chain than the middle ones. Report the two apart.
+- Partial reasoning scores well. In `ordering`, comparing only the listed people directly, without chaining, scores 75% (88% on
+  top and bottom, 63% on the middle ones: report the two apart). In `swaps`, tracking only the last swap scores 71%. Scores
+  below these show some reasoning, not that the whole chain was followed. Rules that ignore what the statements say stay near
+  chance: 31% for `ordering`, up to 37% for `swaps`.
 - In `directions`, reading only one axis already scores 50%, so the 50% entry rule says little for that family.
 - Country, city and symbol answers can be several tokens long; only the first, which differs between options, is scored.
 - Another way of choosing neurons could find a smaller core.
