@@ -63,6 +63,11 @@ def test_shortcuts_score_near_chance(family):
             best = max if re.search("tallest|oldest|fastest|heaviest", q["ask"]) else min
             fits = [o for o in at if score[o] == best(score[x] for x in at)]
             hits["most comparisons won"] += (right in fits) / len(fits)
+            pairs = re.findall(r"(\w+) is \w+ than (\w+)", q["text"])
+            strangers = {o: sum(o in (x, y) and not {x, y} <= set(at) for x, y in pairs) for o in at}
+            pick = min if "second" in q["ask"] else max
+            fits = [o for o in at if strangers[o] == pick(strangers.values())]
+            hits["compared with unlisted people"] += (right in fits) / len(fits)
         if family == "swaps":
             who = re.search(r"end, (\w+) has", q["ask"]).group(1)
             start = dict(re.findall(r"start, (\w+) has the (\w+)", q["text"]))
@@ -70,6 +75,7 @@ def test_shortcuts_score_near_chance(family):
             partner = [y if x == who else x for x, y in moves if who in (x, y)][-1]
             hits["never moved"] += right == start[who]
             hits["last partner's first object"] += right == start[partner]
+            hits["by number of swaps"] += right == start[who if sum(who in m for m in moves) == 2 else partner]
         asked = [w for w in re.findall(r"\w+", q["ask"]) if w not in q["options"] and w in words and w[0].isupper()]
         if asked and family == "category":
             spot = words.index(asked[0])

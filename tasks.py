@@ -50,18 +50,27 @@ def item(rng, family, text, ask, options, answer, **extra):
 
 
 def ordering(rng, p):
-    """high > A > B > C > D > low, with high and low unlisted, so every listed name wins one comparison and loses one."""
-    high, *chain, low = line = rng.sample(p["names"], 6)
+    """Seven people in line; the question lists four of the inner five, so each wins one comparison and loses one.
+
+    Layouts where counting comparisons with unlisted people singles out the answer are redrawn.
+    """
+    line = rng.sample(p["names"], 7)
+    while True:
+        spots, rank = sorted(rng.sample(range(1, 6), 4)), rng.randrange(4)
+        strangers = [(i - 1 not in spots) + (i + 1 not in spots) for i in spots]
+        pick = min(strangers) if rank in (1, 2) else max(strangers)
+        if strangers[rank] != pick or strangers.count(pick) > 1:
+            break
+    chain = [line[i] for i in spots]
     more, less, most, least = rng.choice(RELATIONS)
     said = []
     for a, b in pairwise(line):
         said.append(f"{a} is {more} than {b}." if rng.random() < 0.5 else f"{b} is {less} than {a}.")
     rng.shuffle(said)
-    rank = rng.randrange(4)
     listed = rng.sample(chain, 4)
     ask = (f"Among {listed[0]}, {listed[1]}, {listed[2]} and {listed[3]}, the "
            f"{[most, 'second ' + most, 'second ' + least, least][rank]} is")
-    return item(rng, "ordering", " ".join(said), ask, chain, chain[rank], steps=2 + (rank in (1, 2)))
+    return item(rng, "ordering", " ".join(said), ask, chain, chain[rank], middle=rank in (1, 2))
 
 
 def category(rng, p):
@@ -80,21 +89,23 @@ def category(rng, p):
 
 
 def swaps(rng, p):
-    """A quarter of the answers are the asked person's first object, a quarter the last swap partner's first object."""
+    """Four swaps among all four people; the asked person's and the last partner's first objects are each right a quarter
+    of the time, however often the asked person swaps."""
     people, things = rng.sample(p["names"], 4), rng.sample(p["things"], 4)
-    who, source = rng.randrange(4), rng.choice(("own", "partner", "other", "other"))
+    who, times, source = rng.randrange(4), rng.choice((2, 3)), rng.choice(("own", "partner", "other", "other"))
     while True:
-        n = rng.choice((2, 3, 4))
-        moves = [rng.sample(range(4), 2) for _ in range(n)]
+        moves = [rng.sample(range(4), 2) for _ in range(4)]
         holds = list(range(4))
         for a, b in moves:
             holds[a], holds[b] = holds[b], holds[a]
         mine = [m for m in moves if who in m]
-        if mine and source == {who: "own", sum(mine[-1]) - who: "partner"}.get(holds[who], "other"):
+        if len(mine) != times or {x for m in moves for x in m} != {0, 1, 2, 3}:
+            continue
+        if source == {who: "own", sum(mine[-1]) - who: "partner"}.get(holds[who], "other"):
             break
     said = [f"At the start, {people[i]} has the {things[i]}." for i in rng.sample(range(4), 4)]
     said += [f"Then {people[a]} and {people[b]} swap what they have." for a, b in moves]
-    return item(rng, "swaps", " ".join(said), f"At the end, {people[who]} has the", things, things[holds[who]], steps=n)
+    return item(rng, "swaps", " ".join(said), f"At the end, {people[who]} has the", things, things[holds[who]], steps=times)
 
 
 def directions(rng, p):
