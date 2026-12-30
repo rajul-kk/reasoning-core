@@ -273,6 +273,68 @@ blunt tool. A better one could keep reasoning with fewer neurons. One model, one
 **Cost and memory.** 211 minutes. Preparing all 12 pruned copies took 31 minutes, against 19 for one copy in the timing run. Scoring took 11 to 15 minutes per
 pruned copy. The recorded peak of 14.5 GB is the larger of main memory and GPU memory, and the run did not save which. `prune.py` now prints them apart.
 
+#### Confirmation test of the split (draft, paused, not approved, nothing run)
+
+**Paused on 30 Dec, and not ready to run as written.** A check of the draft found gaps:
+
+- **No everyday-text control.** The reasoning set may simply keep general language neurons that the fact set gives up. Each set would have to beat a set ranked on
+  everyday text. Without that, the test could pass with no reasoning neurons at all.
+- **Pruning is known to favor the kind of text used to rank** (arXiv 2410.17711, 2405.06275), so a two-way lead need not say anything special about reasoning.
+- **Averaging the three pairs hides how much they differ.** Each pair, or their spread, has to be tested.
+- **"Both sets answered" is a poor filter for facts.** At 20% it cuts the recall lead from 19 points to 7 (p = 0.13), but 17 of the reasoning set's no-answer replies
+  are to facts the recall set got right, and most of them state a wrong fact ("the actual capital of New Zealand is Auckland").
+- The sets differ by 31,000 neurons on each side, so 12% of all neurons are in one set and not the other.
+
+**Question.** The curve hinted that at 20% removed, which neurons are kept decides whether reasoning or facts survive. Does that hold on kinds of question
+that chose neither set, once text format and layer are ruled out?
+
+**Claim to test.** In Qwen2.5-7B with 20% of MLP neurons removed and the same repair, a set ranked on reasoning text does better on new reasoning
+tasks, and a set ranked on fact text does better on new kinds of fact. The two sets differ in only about 6% of all neurons (31,000).
+
+| Other explanation | How this test rules it out |
+|---|---|
+| The reasoning text was longer and written in steps | Both texts are step-by-step replies, paired by length and cut to the shorter of the two. Only reply tokens count for the ranking |
+| Each set only keeps its own kind of question | Test families are new to both: no ordering, category, countries, cities or element symbols |
+| One lucky sample of text | Three separate text samples give three pairs of sets |
+| The sets empty different layers | Both sets keep the same number of neurons in each layer (the curve's differed by 0 to 7 points) |
+| One set only breaks language or the answer format | Leads are also computed on questions where both sets gave an answer |
+| Noticed after the fact, on one set of questions | New questions, with the rules written first |
+
+**Choosing neurons.** Same score as before (mean activity times output weight, divided by the layer mean). In each layer both sets keep the average of their two
+counts. Reasoning text comes from `ordering` and `category`. Fact text comes from the whole country, city and element list, about 300 facts split over the
+three samples, since none of them is tested. The repair text is one shared pool for every model: all the reasoning and fact text and the everyday text, a third each.
+
+**Test families,** 200 questions each, written answers as in the curve:
+
+| Reasoning, nothing to recall | Facts, nothing to work out |
+|---|---|
+| elimination: four people, four colors, clues that rule out all but one | creators: who wrote, painted or composed a work |
+| amounts: coins passed between people, how many one has at the end | translations: an English word in French |
+| reserve, timetable: arrivals and delays, who arrives first | reserve, animals: which class an animal belongs to |
+
+**Entry check first.** The full model must score at least 85% on a family. The first two that pass on each side are used. Fewer than two on a side: stop and come back
+to the owner. `swaps` gets 200 new questions too, reported on its own, because the hint came from it.
+
+**Models.** The full model, three reasoning sets, three fact sets and two random sets with the same layer counts: 9. More random sets would not help the claim, which
+compares the two chosen sets; three text samples do.
+
+**Rules (proposed).** For each question, average the difference between the two sets over the three pairs.
+
+- **Two-way split** if both leads are above 0 by a paired t test over questions, two-sided at 0.05: reasoning sets on the 400 reasoning questions, and fact sets on the
+  400 fact questions. Both are required, so there is no further correction. Each lead must also have the same direction in all three pairs and in both of its
+  families, and stay above 0 on questions both sets answered.
+- **Only one lead passes:** report that side alone. "Fact neurons" without "reasoning neurons" is a one-way result, not a split.
+- **Neither passes:** the hint was format, layer or chance, and the split is dropped.
+- A pass says the abilities lean on partly different neurons in this model. It does not make either set a self-contained module: they share over 90%.
+
+**What it can detect.** In the curve the difference per question had a standard deviation of 0.49 for facts and 0.61 for `swaps`. At that spread 400 questions find a lead of about
+7 to 9 points four times in five. The curve's leads were 19 and 15 and will probably shrink, since they were picked out after the fact.
+
+**Prediction.** Facts lead passes. Reasoning lead is uncertain, at 3 to 8 points.
+
+**Cost.** Entry check: one model, 1,400 questions, about 25 minutes. Main run: 9 models on 1,000 questions at 25 to 35 minutes each plus about 30 minutes of preparation, about 5 hours
+(two T4s). Estimated from the curve's scoring times, not measured.
+
 #### Timing run (30 Dec, 57 minutes, stopped at its limit)
 
 Two of the four models finished. 100 questions per score; "no answer" counts replies that name no listed choice, which are scored as wrong.
