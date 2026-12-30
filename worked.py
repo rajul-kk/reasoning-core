@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import torch
@@ -47,16 +48,22 @@ def choice(reply, q, style):
     return max(named)[1] if opened and named else None
 
 
-@torch.no_grad()
 def replies(model, tok, prompts, limit, batch, starts=None):
     """Greedy replies, each continuing its given start, and whether each one ended by itself."""
     texts = [chat(tok, p) + s for p, s in zip(prompts, starts or [""] * len(prompts))]
     out = [None] * len(texts)
-    for part in batches(sorted(range(len(texts)), key=lambda i: len(texts[i])), batch):
-        x = tok([texts[i] for i in part], return_tensors="pt", padding=True, padding_side="left", add_special_tokens=False)
+    order = list(batches(sorted(range(len(texts)), key=lambda i: len(texts[i])), batch))
+    inputs = [tok([texts[i] for i in part], return_tensors="pt", padding=True, padding_side="left", add_special_tokens=False) for part in order]
+
+    def generate(x):
         x = x.to(model.get_input_embeddings().weight.device)
-        ids = model.generate(**x, max_new_tokens=limit, do_sample=False, temperature=None, top_p=None, top_k=None,
-                             repetition_penalty=1.0, pad_token_id=tok.pad_token_id)[:, x["input_ids"].shape[1]:]
+        return model.generate(**x, max_new_tokens=limit, do_sample=False, temperature=None, top_p=None, top_k=None,
+                              repetition_penalty=1.0, pad_token_id=tok.pad_token_id)[:, x["input_ids"].shape[1]:].cpu()
+
+    # A model split over several GPUs uses one at a time, so other batches can run on the rest.
+    with ThreadPoolExecutor(torch.cuda.device_count() or 1) as pool:
+        made = list(pool.map(generate, inputs))
+    for part, ids in zip(order, made):
         for i, row in zip(part, ids):
             ended = bool({tok.eos_token_id, tok.pad_token_id} & set(row.tolist()))
             out[i] = (tok.decode(row, skip_special_tokens=True), ended)

@@ -350,6 +350,13 @@ def test_replies_do_not_depend_on_the_batch(tiny):
     assert worked.replies(tiny, TOK, prompts, 5, 3) == worked.replies(tiny, TOK, prompts, 5, 1)
 
 
+def test_batches_side_by_side_give_the_same_replies(tiny, monkeypatch):
+    prompts = ["Hi", "Count to three.", "Who is taller, Ann or Bo?", "Name a color.", "Say one word."] * 4
+    alone = worked.replies(tiny, TOK, prompts, 12, 2)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 3)
+    assert worked.replies(tiny, TOK, prompts, 12, 2) == alone
+
+
 def scored(right, fluent=True):
     text = "w x y z" if fluent else "w w w"
     return {"correct": [1] * right + [0] * (100 - right), "replies": [(text, True)] * 100}
