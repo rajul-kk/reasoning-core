@@ -356,6 +356,102 @@ Two of the four models finished. 100 questions per score; "no answer" counts rep
   The 20% model was still unfinished 14 minutes after the previous one. Its steps were not timed apart; reading 38 GB of
   statistics back for every model is the likely cause.
 
+### Cutting attention heads (draft, not approved, nothing run)
+
+**Why.** The MLP curve found no reusable core, but it never touched attention, which moves information between words and is 11% of the 7B's weights.
+
+**What is known.** In other models 38 of 672 heads were enough for 89% on a swaps task, against 34% for random heads, with every MLP left in place (arXiv 2606.08644). Two different
+tasks in GPT-2 share about 78% of their heads (2310.08744). Under 5% of heads fetch words from earlier text, and removing them hurts step-by-step reasoning but
+hardly touches facts known by heart (2404.15574). So "a few heads hurt reasoning and not recall" is already expected, from **copying** alone. The open question is whether heads
+chosen on some puzzles are needed for other puzzles **more than for copying**.
+
+**What it can and cannot show.** This locates reasoning; it does not shrink the model, since the MLPs stay. A small set of heads would be a starting point for trimming the
+MLPs around it, as a later study.
+
+**Switching a head off.** The 7B has 784 heads (28 layers of 28). A head that is off writes its average output, measured once on the pooled ranking text, and not zero. Zero is an input
+the next layers never see, so it breaks more than the head's own job. No weights change and nothing is refitted.
+
+**Ranking heads by effect, not activity.** Score: how much the loss rises as the head is moved from normal to its average, by gradients averaged over five steps between all heads on and
+all heads off (five steps as in arXiv 2403.17806). The averaging is there because other heads can cover for one that is missing.
+
+- **Texts:** 60 each of `ordering` and `category` replies (reasoning), country, city and element replies (facts), and everyday replies. Only replies with the right answer, cut to matching lengths.
+- **Tokens that count:** in reasoning and fact replies, only the words that carry content (the people, colors, places or symbols of that question), so heads that write
+  "Step 1" or "Answer:" are not rewarded. In everyday text, every reply token.
+- **"Beyond everyday":** each kind of text's head scores are divided by the sum of their sizes before subtracting, because the losses are on different scales.
+- **Memory and 16-bit:** weights frozen, gradients only for the 784 switches (kept in 32-bit), one text at a time, activations recomputed on the way back. The loss is scaled up, and the run stops in its
+  first minutes if any gradient is not finite or most are exactly zero.
+
+**Two parts.**
+
+| | A. Are a few heads needed? | B. Are a few heads enough? |
+|---|---|---|
+| Change | Switch off a small set, keep the rest | Keep a small set, switch off the rest |
+| Sets | Reasoning-specific and fact-specific: the biggest effect on their own text beyond the effect on everyday text. Three random sets with the reasoning set's count in each layer | Top heads for reasoning, for facts and for everyday text; two random sets |
+| Sizes | One | Two |
+| Strength | Language stays mostly whole, so a wrong answer means something | Answers "how small" |
+
+**Test questions,** 150 each, written answers of at most 384 tokens, none used for ranking:
+
+| Kind | Families |
+|---|---|
+| Reasoning | swaps; code: follow short assignments and give a variable's value; timetable: departures, delays and durations, which arrives first |
+| Facts of new kinds | creators: who wrote, painted or composed a work; translations: an English word in French |
+| Copying control | multi-lookup: a text of eight facts, write out the owners of six named things in turn, then pick the option that lists them. Prompt and reply about as long as in swaps, with nothing to combine |
+
+The one-fact `lookup` would be too easy a control: damage to copying adds up over a long worked answer and barely shows in a single lookup. Code and timetable have no people swapping
+or owning things, unlike the ranking text. Each new family's generator is tested so that simple guesses (first, last or most-named option, earliest departure) stay under 40%.
+
+The 384 limit is checked on the curve's saved replies: the full model's longest is 312 tokens. In the 20% models it would lose at most 2 right answers in 100, and only in the random one.
+
+**Stage 0, before any test question is scored on a changed model.** It decides whether the rest is worth running:
+
+1. The full model must reach 85% on a family for that family to count. Needed: two of the three reasoning families, one fact family, and multi-lookup.
+2. The ranking must work on groups of heads: switching off the top 5% for reasoning must raise the loss on fresh reasoning text more than the middle 5% and a random 5% do, and the
+   same for facts. Single heads are not checked, since others can cover for one (arXiv 2307.15771).
+3. The reasoning-specific top 5% from one half of the texts must share at least half its heads with the other half's. Chance is about 5%. The overlap between `ordering` alone and
+   `category` alone is reported beside it, because halves of the same two puzzles also share wording.
+4. Part A's size is the smallest of 2, 5 and 10% that costs the model at least 20 points on 48 new `ordering` and `category` questions. If 10% does not, stop: a few heads are not needed even
+   for the puzzles they were chosen on.
+5. Part B's two sizes, from 50, 35, 25, 15 and 10% kept, are the two largest cuts at which the reasoning set still keeps its loss on fresh ranking-type text closer to the full model's than to the random sets'.
+
+**Rules for part A (proposed).** Ability is measured above chance, as a share of the full model's.
+
+- **Reasoning heads exist** if switching off the reasoning-specific set lowers the pooled reasoning score by at least 10 points more than the fact-specific set does and than each of the three random
+  sets does, each also by a paired t test over questions, two-sided at 0.05. The direction must hold in every reasoning family that counts.
+- **They are about reasoning, not copying or language,** if in addition ability lost on reasoning is larger than on multi-lookup and on facts (bootstrap 95% interval above 0 for both),
+  everyday loss rises no more than under the worst random set, and at least 90% of the replies on multi-lookup end by themselves with a listed choice.
+
+| Result | Meaning |
+|---|---|
+| Both hold | A shared set of heads that several kinds of written puzzle need beyond copying. The first support for a reusable core |
+| First holds, multi-lookup falls as much | Copying heads, which reasoning relies on. Already known |
+| Only swaps falls, not code or timetable | A circuit for one kind of task |
+| Nothing falls more than under random sets | Reasoning is spread out, or other heads take over |
+
+**What it can detect.** With the curve's spread (0.61 per question on `swaps`), the pooled score of 450 questions has a standard error of about 3 points and one family of 150 about 5. So a true
+lead of 10 points over one other set is seen about nine times in ten by the t test, though the 10-point floor then passes only about half the time; a lead of 14 passes the floor about nine times in ten. A family with a
+true lead of 10 points shows the wrong sign about once in 40.
+
+**Rules for part B (proposed), only if part A supports it.** The heads kept are "enough" at a size if the reasoning set retains at least half its ability on the pooled reasoning
+families and beats the everyday, fact and both random sets there. Each size takes the largest of its four p values; Holm over the two sizes, 0.05.
+
+**Prediction.** Swaps falls clearly in part A. Code and timetable are uncertain. Multi-lookup probably falls too, and the likeliest outcome is that it falls about as much. In part B, reasoning
+and everyday sets overlap heavily.
+
+**Cost,** in hours on two T4s. Writing time is scaled from the curve (up to 35 seconds for 16 replies of 512 tokens); gradient time is a guess until the first minutes of Stage 0:
+
+| Stage | Models | Estimate | Hard stop |
+|---|---:|---:|---:|
+| 0: ranking, checks, full model on the new questions | 1 | 1.2 | 1.5 |
+| A: full model scores reused, two chosen and three random sets | 5 | 2.2 | 2.8 |
+| B: five sets at two sizes | 10 | 4.3 | 5.2 |
+
+Each stage needs its own go-ahead.
+
+**Limits.** One model, written multiple-choice puzzles only: no math, common sense or answers without steps. One draw of ranking texts apart from the half-split. Multi-lookup matches the length of the reasoning
+answers, but not the way one wrong step spoils the next. Heads share key and value weights in groups of seven, so a head that is off saves few weights by itself. The ranking
+follows the loss on written steps, so it can miss heads whose work never shows in the words. Averages remove what a head says about this prompt but keep its usual signal, so "off" is not "gone".
+
 ### 0.5B pilot: 80% of neurons removed
 
 100 questions per score, one seed, 30 calibration documents. Scores are with four examples; chance is 25%, about 9 points either way.
