@@ -28,7 +28,7 @@ def chat(tok, prompt):
 
 
 def choice(reply, q, style):
-    """Index of the first option named after the last 'answer:' or 'answer is'; None if there is none."""
+    """Index of the first option named after the last 'answer:' or 'answer is'; None if there is none or it is refused."""
     reply = re.sub(re.escape(q["ask"]), "", reply, flags=re.I)
     reply = re.sub(r"\b(north|south)[ -](east|west)", r"\1\2", reply, flags=re.I)
     tails = [reply[m.end():] for m in re.finditer(r"\banswer(\W{0,4}:| is\b)", reply, re.I)][::-1]
@@ -36,7 +36,8 @@ def choice(reply, q, style):
         found = [(m.start(), i) for i, o in enumerate(q["options"])  # element symbols such as In and As are also words
                  if (m := re.search(rf"\b{re.escape(o)}\b", tail, re.I if len(o) > 2 else 0))]
         if found:
-            return min(found)[1]
+            start, pick = min(found)
+            return None if re.search(r"\b(none|neither|not?)\b", tail[:start], re.I) else pick
     return None
 
 

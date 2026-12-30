@@ -264,6 +264,9 @@ def test_even_ranking_ignores_layer_size(calibrated):
     ("Among Luke, Diana, Rachel and Ian, the tallest is Ian.", "direct", 3),
     ("**Answer**: Rachel, who is taller than Luke", "steps", 2),
     ("To answer this, start with Luke, who is taller than", "steps", None),
+    ("Answer: Ian.\nAnswer: None of the given options (Luke, Diana, Rachel, Ian) is right.", "steps", None),
+    ("Answer: The tallest is not among the options (Luke, Diana)", "steps", None),
+    ("Answer: Ian, not Luke", "steps", 3),
 ])
 def test_choice_reads_the_final_answer(reply, style, expected):
     q = {"ask": "Among Luke, Diana, Rachel and Ian, the tallest is", "options": ["Luke", "Diana", "Rachel", "Ian"]}

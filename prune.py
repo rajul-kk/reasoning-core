@@ -228,6 +228,7 @@ def peak_gb():
     import psutil
     info = psutil.Process().memory_info()
     gpus = [torch.cuda.max_memory_allocated(i) for i in range(torch.cuda.device_count())]
+    print("peak GB, main memory then each GPU:", *(round(x / 1e9, 1) for x in (getattr(info, "peak_wset", info.rss), *gpus)))
     return max(getattr(info, "peak_wset", info.rss), *gpus, 0) / 1e9
 
 

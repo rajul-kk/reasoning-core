@@ -2,6 +2,7 @@
 
 python curve.py runs/curve_7B
 """
+import functools
 import json
 import re
 import sys
@@ -59,12 +60,27 @@ def read(full, pruned, options):
 
 
 def main():
+    from transformers import AutoTokenizer
+
     import tasks
+    import worked
     folder = Path(sys.argv[1])
     setup = json.loads((folder / "setup.json").read_text())
-    options = [q["options"] for q in tasks.make("swaps", "test", setup["n"], setup["seed"], None)]
-    full = json.loads((folder / "none_0.json").read_text())["results"]
-    pruned = {(arm, p): json.loads(f.read_text())["results"] for arm in ARMS for p in LEVELS
+    tok = AutoTokenizer.from_pretrained(setup["model"])
+    first = functools.cache(lambda s: tok(" " + s, add_special_tokens=False)["input_ids"][0])
+    questions = {f: tasks.make(f, "test", setup["n"], setup["seed"], first) for f in setup["families"]}
+    options = [q["options"] for q in questions["swaps"]]
+
+    def load(path):
+        """Scores read again from the saved replies, so a repair of the answer reader needs no new run."""
+        results = json.loads(path.read_text())["results"]
+        for family, result in results.items():
+            result["picked"] = [worked.choice(text, q, "steps") for (text, _), q in zip(result["replies"], questions[family])]
+            result["correct"] = [int(p == q["answer"]) for p, q in zip(result["picked"], questions[family])]
+        return results
+
+    full = load(folder / "none_0.json")
+    pruned = {(arm, p): load(f) for arm in ARMS for p in LEVELS
               if (f := folder / f"{arm}-even_{p}.json").exists()}
     print("right % (no answer) | " + " | ".join(full) + " | swaps replies naming all four objects")
     for name, result in {"full": full, **{f"{arm} {p}": pruned[arm, p] for p in LEVELS for arm in ARMS if (arm, p) in pruned}}.items():

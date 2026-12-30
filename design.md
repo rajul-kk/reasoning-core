@@ -1,6 +1,6 @@
 # How small can the reasoning core get? Shrink-curve design
 
-Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B all fail the entry rule when they answer in one word; 7B passes when it writes out its steps. A timing run has scored the full 7B and one pruned copy, and the first 7B curve is approved. 0.5B has been pruned as a pilot.
+Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B all fail the entry rule when they answer in one word; 7B passes when it writes out its steps. A timing run has scored the full 7B and one pruned copy, and the first 7B curve is done: no reusable core by its rules, with a hint at 20% removed that recall and reasoning lean on partly different neurons. 0.5B has been pruned as a pilot.
 
 ## Question and why
 
@@ -224,6 +224,55 @@ How it will be read:
   One random seed cannot show the spread between seeds.
 - A pruned model can lose the "Answer:" format before it loses the reasoning, as 1.5B shows. Replies without a choice are reported beside every score.
 
+#### Result (30 Dec, 3.5 hours on two T4s, all 13 models)
+
+Right answers out of 100, with replies that name no listed choice in brackets (scored as wrong). Files in `runs/curve_7B`, verdicts by `curve.py`.
+A check after the run found that refusals such as "Answer: None of the given options (Iran, Jordan)" were read as a choice. They now count as no
+answer, rescored from the saved replies. No verdict and no `swaps` score changed; `recall` and `chain` fell by at most 7 points.
+
+| Removed | Neurons kept by | category (used) | swaps (held out) | recall | chain | swaps replies naming all four objects |
+|---:|---|---:|---:|---:|---:|---:|
+| 0% | full model | 100 (0) | 91 (0) | 100 (0) | 100 (0) | 100% |
+| 20% | reasoning | 98 (0) | 79 (0) | 58 (26) | 44 (34) | 100% |
+| 20% | recall | 93 (4) | 64 (6) | 77 (8) | 57 (17) | 89% |
+| 20% | random | 75 (14) | 42 (17) | 36 (45) | 25 (49) | 65% |
+| 40% | reasoning | 95 (1) | 52 (1) | 42 (30) | 19 (60) | 97% |
+| 40% | recall | 96 (2) | 41 (10) | 63 (21) | 38 (23) | 83% |
+| 40% | random | 58 (23) | 20 (27) | 31 (52) | 13 (73) | 63% |
+| 60% | reasoning | 87 (9) | 25 (6) | 26 (46) | 11 (66) | 96% |
+| 60% | recall | 94 (2) | 21 (2) | 55 (17) | 38 (24) | 97% |
+| 60% | random | 15 (82) | 3 (89) | 11 (77) | 9 (87) | 38% |
+| 80% | reasoning | 74 (7) | 10 (54) | 34 (26) | 24 (31) | 70% |
+| 80% | recall | 59 (22) | 7 (74) | 37 (30) | 27 (45) | 58% |
+| 80% | random | 0 (100) | 0 (100) | 0 (100) | 0 (100) | 0% |
+
+**By the rules set before the run: no reusable core at any level.** The reasoning arm must beat both others on `swaps`. The corrected p values are 0.095, 0.30, 1.0
+and 1.0 at 20, 40, 60 and 80%. The closest is 20%: 79 against 64 for the recall arm (p = 0.024 before correction for four levels). Separation is therefore not read.
+
+- **Held-out reasoning collapses early.** In the reasoning arm `swaps` retains 82% of its ability at 20% removed, 41% at 40% and none at 60%. The
+  language check passes at those three levels, so this is lost tracking, not lost words. At 80% language is lost too.
+- **`category` survives much longer** (87 at 60%, 74 at 80%), but it helped choose the neurons and is in the repair text, and the recall arm keeps it about as well up to
+  60%. It says little about reasoning in general.
+- **The choice of neurons matters, but not only for reasoning.** Both chosen sets beat random on `swaps` at every level (uncorrected p at most 0.016). That is
+  partly because random removal damages language: the random arm fails the language check at every level.
+
+**Exploratory, not among the registered tests:** the two abilities may lean on partly different neurons. Only 20% shows it in both directions.
+
+- At 20% removed the reasoning arm is ahead on `swaps` by 15 (uncorrected p = 0.024) and behind on `recall` by 19 (p = 0.0003).
+- At 40 and 60% it stays behind on `recall` by 21 and 29 (p at most 0.0008), but its `swaps` lead of 11 and 4 is not clear (p = 0.10 and 0.54), and at 60% both
+  arms are at chance on `swaps`. At 80% neither gap is clear.
+- The sets share most of their neurons: 93, 83, 74 and 67% at the four levels, against 84, 64, 42 and 21% shared with the random set.
+- At 20% removed the reasoning arm still tracks swaps in clean steps while stating false facts ("Senegal is not a country; it's a region in France").
+- This was noticed after seeing the scores, on one set of questions. The recall set was chosen on the same kinds of fact it is tested on, and `category` is
+  close to `swaps` in form, so both leads may partly reflect the task and not the ability. The reasoning text is also 1.8 times as long and written in
+  steps, and part of the recall arm's `swaps` gap is replies with no answer (6 against 0 at 20%, 10 against 1 at 40%). It needs a new test on new questions.
+
+**What it does not show.** The bound belongs to this method: removing even 20% at random costs half the `swaps` score, so ranking by activity and one repair is a
+blunt tool. A better one could keep reasoning with fewer neurons. One model, one random seed, 100 questions, attention untouched.
+
+**Cost and memory.** 211 minutes. Preparing all 12 pruned copies took 31 minutes, against 19 for one copy in the timing run. Scoring took 11 to 15 minutes per
+pruned copy. The recorded peak of 14.5 GB is the larger of main memory and GPU memory, and the run did not save which. `prune.py` now prints them apart.
+
 #### Timing run (30 Dec, 57 minutes, stopped at its limit)
 
 Two of the four models finished. 100 questions per score; "no answer" counts replies that name no listed choice, which are scored as wrong.
@@ -232,7 +281,7 @@ Two of the four models finished. 100 questions per score; "no answer" counts rep
 |---|---:|---:|---:|
 | category (used to choose neurons) | 100% | 83% | 10 |
 | swaps (held out) | 91% | 6% | 81 |
-| recall | 100% | 36% | 27 |
+| recall | 100% | 36% | 28 |
 | chain | 100% | 20% | 54 |
 
 - `category` survives and the held-out `swaps` does not. By the table in "Reading the results" that points to a task circuit, not a general core, **at this
