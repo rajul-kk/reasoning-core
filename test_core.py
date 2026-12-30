@@ -9,6 +9,7 @@ import pytest
 import torch
 from transformers import AutoTokenizer, Qwen2Config, Qwen2ForCausalLM
 
+import curve
 import prune
 import tasks
 import worked
@@ -344,3 +345,23 @@ def test_the_repeated_question_is_ignored_in_any_case():
 def test_replies_do_not_depend_on_the_batch(tiny):
     prompts = ["Hi", "A much longer question than the first one", "Who is tall?"]
     assert worked.replies(tiny, TOK, prompts, 5, 3) == worked.replies(tiny, TOK, prompts, 5, 1)
+
+
+def scored(right, fluent=True):
+    text = "w x y z" if fluent else "w w w"
+    return {"correct": [1] * right + [0] * (100 - right), "replies": [(text, True)] * 100}
+
+
+@pytest.mark.parametrize("reasoning, other, fluent, core", [
+    (80, 40, True, True), (80, 40, False, False), (80, 75, True, False), (50, 2, True, False), (40, 80, True, False)])
+def test_a_core_needs_the_win_the_floor_and_the_language(reasoning, other, fluent, core):
+    pruned = {(arm, p): {"swaps": scored(reasoning, fluent) if arm == "reasoning" else scored(other),
+                         "recall": scored(90 if arm == "recall" else 30)} for arm in curve.ARMS for p in (40, 60)}
+    got = curve.read({"swaps": scored(90)}, pruned, [["w", "x", "y", "z"]] * 100)
+    assert set(got) == {40, 60} and all(v["core"] is core for v in got.values())
+    assert all(v.get("separate", False) is core for v in got.values())
+
+
+def test_sign_test_and_correction():
+    assert curve.sign_p([1] * 6 + [0], [0] * 6 + [1]) == 2 * 8 / 128 and curve.sign_p([1, 0], [1, 0]) == 1
+    assert curve.holm({"a": 0.04, "b": 0.01, "c": 0.03}) == {"b": 0.03, "c": 0.06, "a": 0.06}
