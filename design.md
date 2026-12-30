@@ -456,6 +456,64 @@ Each stage needs its own go-ahead.
 answers, but not the way one wrong step spoils the next. Heads share key and value weights in groups of seven, so a head that is off saves few weights by itself. The ranking
 follows the loss on written steps, so it can miss heads whose work never shows in the words. Averages remove what a head says about this prompt but keep its usual signal, so "off" is not "gone".
 
+### Related studies and what they change (30 Dec, proposal, not approved, nothing run)
+
+**Closest work.** A preprint of 29 Dec 2026 (alphaxiv 2612.double-dissociation, code and weights released, MIT) cuts this same 7B model. Removing 1.5% of MLP neurons and 20 heads takes grade-school word
+problems from 92.7% to 5.3% and trivia from 53% to 50.5%. A separate "memory" cut (2% of neurons, 16 heads) takes trivia to 21.5% and word problems to 88.7%. So "a small cut hurts reasoning and spares facts" is
+no longer new. It does not test copying, other kinds of reasoning, or which part of working through a problem is lost.
+
+**What its published replies show.** Counted here from the 45 word-problem replies released per model. The preprint does not say how the 45 were chosen.
+
+| Model | Replies with an "=", full | with the math cut | Right, full | with the math cut |
+|---|---:|---:|---:|---:|
+| Qwen2.5-7B | 45 | 0 | 41 | 2 |
+| Qwen2.5-14B | 45 | 2 | 42 | 5 |
+| Llama-3.1-8B | 45 | 5 | 35 | 4 |
+| Mistral-7B | 45 | 38 | 28 | 3 |
+
+In three of four models the cut model stops writing calculations, and in Qwen2.5-7B it often lists steps and then guesses. One-line sums there fall from 30% to 14%, against 20% for its random cut and 17% for its memory cut.
+Either the cut removes calculating, or it removes **writing the calculation down**, and the wrong answers follow. Mistral still writes them and gets them wrong, so the answer may differ by model.
+
+**Lessons for the head study above.**
+
+| Finding | Source | Change |
+|---|---|---|
+| Sets of heads and MLP blocks found for one task hurt other tasks as much; sets of single MLP neurons are far more specific (gap 0.7 against 29 points) | 2605.08348 | Rank heads and MLP neurons together. Heads alone will probably fail the copying test |
+| In small reasoning models "reasoning beyond baseline" importance is no better than noise at head level, and changing the ranking texts is the largest source of spread | 2611.22234 | Add a set ranked on plain reasoning effect. Use three separate draws of ranking texts, not one draw in halves |
+| Switching a head off after the output projection hits the wrong thing; right-or-wrong scores hide effects near 0 and 100% | 2610.00373 | Switch off before the projection, with a test. Report the probability of the right answer beside accuracy |
+| How well a circuit scores depends on the way of switching off | 2407.08734 | Repeat the main comparison once with zero in place of the average |
+| Attention in the first layer matters for everything (loss up 7 to 11 on all texts) | the preprint's layer scan | Report any chosen first-layer heads, and match every random set by layer, also in Stage 0 |
+
+Already covered: random sets matched by layer, untouched test families, a length-matched copying control, an everyday-text check, group and not single-head checks, loss on the worked steps and not the final answer.
+
+**A more useful first study: what does a "reasoning circuit" do?** Take the published cuts as they are, with no ranking of our own, and split solving a problem into parts.
+
+| Test, 100 questions each | If this part is lost |
+|---|---|
+| Word problems, as published | Checks that the result repeats |
+| The same problems with the correct working given up to an "=": write the number | Calculating |
+| `swaps`, written out | Reasoning without numbers |
+| `swaps` with every step but the last given | Doing one step |
+| Six-item copying | Reading the question |
+| Facts, with and without the fact in the prompt | Memory, and whether notes can replace it |
+
+Models: full, math cut, memory cut, and two random cuts matched to the math cut by layer.
+
+| Result for the math cut | Meaning |
+|---|---|
+| Right once the working is given, `swaps` fine | It lost the habit of writing calculations. "Math circuit" is the wrong name |
+| Wrong even with the working given, `swaps` fine | It lost calculating: a number circuit, not reasoning |
+| `swaps` written out fails, its last step alone works | It lost organizing steps: closest to a reasoning core |
+| Copying fails as much | It lost reading the question |
+
+For the memory cut: if facts return when given in the prompt and word problems still work, the model can reason from notes in place of its own memory. That is the setting an external memory needs.
+
+**Proposed bar.** A part counts as lost if the cut scores at least 20 points below both random cuts, and as kept if it is within 10 points of the full model. Anything between is "unclear".
+
+**Cost,** estimated: 1.25 hours on two T4s, hard stop 1.5. No gradients, so less can go wrong than in Stage 0 above. The result decides whether the head study is worth running, and in which form.
+
+**Limits.** One model at first, and cuts made by someone else with a method that is not fully released. No study was found that takes these cuts apart this way, but the search was short, and the preprint is a day old.
+
 ### 0.5B pilot: 80% of neurons removed
 
 100 questions per score, one seed, 30 calibration documents. Scores are with four examples; chance is 25%, about 9 points either way.
