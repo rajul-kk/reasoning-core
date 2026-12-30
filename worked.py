@@ -42,9 +42,9 @@ def choice(reply, q, style):
 
 
 @torch.no_grad()
-def replies(model, tok, prompts, limit, batch):
-    """Greedy replies, and whether each one ended by itself."""
-    texts = [chat(tok, p) for p in prompts]
+def replies(model, tok, prompts, limit, batch, starts=None):
+    """Greedy replies, each continuing its given start, and whether each one ended by itself."""
+    texts = [chat(tok, p) + s for p, s in zip(prompts, starts or [""] * len(prompts))]
     out = [None] * len(texts)
     for part in batches(sorted(range(len(texts)), key=lambda i: len(texts[i])), batch):
         x = tok([texts[i] for i in part], return_tensors="pt", padding=True, padding_side="left", add_special_tokens=False)

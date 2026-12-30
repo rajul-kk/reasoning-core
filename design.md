@@ -356,7 +356,7 @@ Two of the four models finished. 100 questions per score; "no answer" counts rep
   The 20% model was still unfinished 14 minutes after the previous one. Its steps were not timed apart; reading 38 GB of
   statistics back for every model is the likely cause.
 
-### Cutting attention heads (draft, not approved, nothing run)
+### Cutting attention heads (draft, paused, nothing run)
 
 **Why.** The MLP curve found no reusable core, but it never touched attention, which moves information between words and is 11% of the 7B's weights.
 
@@ -513,6 +513,55 @@ For the memory cut: if facts return when given in the prompt and word problems s
 **Cost,** estimated: 1.25 hours on two T4s, hard stop 1.5. No gradients, so less can go wrong than in Stage 0 above. The result decides whether the head study is worth running, and in which form.
 
 **Limits.** One model at first, and cuts made by someone else with a method that is not fully released. No study was found that takes these cuts apart this way, but the search was short, and the preprint is a day old.
+
+### What does a "reasoning circuit" do? (approved 30 Dec, written before any score)
+
+**Question.** The published math cut takes Qwen2.5-7B-Instruct from 92.7% to 5.3% on word problems. Which part of solving a problem is gone?
+
+**Models,** in this order: full, math cut (7,956 neurons, 20 heads), random cut 0, memory cut (10,609 neurons, 16 heads), random cut 1. The random cuts take as many neurons and heads from each layer as the math
+cut, none of them from it. A cut zeroes output weights, as published. The size of the removed weights is checked against the published files in every layer, and the run stops if it differs by over 1%.
+
+**Parts,** 150 questions each, greedy replies. Word problems and trivia are the rows, prompts and reply limits of the published test:
+
+| Part | What the model gets | Right if |
+|---|---|---|
+| problems | A grade-school word problem | The final number is right |
+| problems asked | The same, told to write every calculation as an equation | The same |
+| working given | The same, with the correct solution started and stopped right after an "=" (144 problems have one) | The next number is right |
+| swaps | Four swaps among four people, worked out in writing | The final choice is right |
+| last swap | The same, with who holds what written out up to the last swap | All four people are right after it |
+| copying | Eight stated facts; write out six in a given order | All six are right |
+| facts | A trivia question | A listed answer appears as whole words (the published test also counts parts of words) |
+| facts in notes | The same, with its answer among those to four other questions | The same |
+
+**Verdict per part, for the math cut.** *Lost*: at least 20 points below both random cuts. *Kept*: within 10 points of the full model. Otherwise *unclear*. The full model must reach 85% for a part to count, except on facts.
+
+**Does the published result repeat?** The math cut must lose at least 50 points on problems and at most 10 on facts. If not, that is the finding, and the table below is not used.
+
+**Reading the math cut,** first row that fits:
+
+| Pattern | Meaning |
+|---|---|
+| copying not kept | It may not use the question reliably. No name is given to what else is lost |
+| working given lost, swaps kept | It lost calculating: a number circuit |
+| working given lost, swaps lost | It lost several things: broad damage to working things out |
+| working given and last swap kept, swaps lost | It does single steps but not chains: closest to a reasoning core |
+| working given and last swap kept, swaps not lost, asking wins back at least half of the points lost on problems | It lost a **habit**: it can do the work but does not start it |
+| the same, but asking wins back less than half | It lost **setting up**: it calculates what it is given but does not find what to calculate |
+| anything else | Mixed; reported part by part, no name given |
+
+The share of replies that write a calculation is reported for every model, with and without asking.
+
+**Reading the memory cut.** Notes can replace memory if facts fall at least 15 points, and facts in notes and problems are both within 10 points of the full model. It has no random cut of its own size here.
+
+**Noise.** At 150 questions a score has a standard error of up to 4 points and a difference between two models up to 6, so 20 points is over three of them.
+
+**Prediction.** The result repeats. Working given and copying are kept, the habit is the main loss, and swaps falls somewhat. Notes replace memory.
+
+**Limits.** One model and one published pair of cuts. With the working given, earlier equations are in view, so that part tests calculating and not deciding what to calculate. Swaps is one kind of puzzle. Facts in notes repeats the question
+word for word, so it tests using a note and not searching for one.
+
+**Cost.** Estimated 1 hour on two T4s, hard stop 1.45, of the 1.72 left this week. Every model is saved as it finishes.
 
 ### 0.5B pilot: 80% of neurons removed
 
