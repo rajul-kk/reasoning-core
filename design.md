@@ -396,12 +396,13 @@ all heads off (five steps as in arXiv 2403.17806). The averaging is there becaus
 |---|---|
 | Reasoning | swaps; code: follow short assignments and give a variable's value; timetable: departures, delays and durations, which arrives first |
 | Facts of new kinds | creators: who wrote, painted or composed a work; translations: an English word in French |
-| Copying control | multi-lookup: a text of eight facts, write out the owners of six named things in turn, then pick the option that lists them. Prompt and reply about as long as in swaps, with nothing to combine |
+| Copying control | multi-lookup: a text of eight facts, write out the owners of six named things in turn. Right only if all six are right, no options. Prompt and reply about as long as in swaps, with nothing to combine |
 
-The one-fact `lookup` would be too easy a control: damage to copying adds up over a long worked answer and barely shows in a single lookup. Code and timetable have no people swapping
+The one-fact `lookup` would be too easy a control: damage to copying adds up over a long worked answer and barely shows in a single lookup. Options would hide it too: with four to choose from,
+one or two wrong copies still point to the right one, while one wrong step spoils a reasoning answer. Code and timetable have no people swapping
 or owning things, unlike the ranking text. Each new family's generator is tested so that simple guesses (first, last or most-named option, earliest departure) stay under 40%.
 
-The 384 limit is checked on the curve's saved replies: the full model's longest is 312 tokens. In the 20% models it would lose at most 2 right answers in 100, and only in the random one.
+The 384 limit is checked on the curve's saved replies: the full model's longest is 312 tokens, and in the 20% models it would lose at most 2 right answers in 100.
 
 **Stage 0, before any test question is scored on a changed model.** It decides whether the rest is worth running:
 
@@ -410,16 +411,19 @@ The 384 limit is checked on the curve's saved replies: the full model's longest 
    same for facts. Single heads are not checked, since others can cover for one (arXiv 2307.15771).
 3. The reasoning-specific top 5% from one half of the texts must share at least half its heads with the other half's. Chance is about 5%. The overlap between `ordering` alone and
    `category` alone is reported beside it, because halves of the same two puzzles also share wording.
-4. Part A's size is the smallest of 2, 5 and 10% that costs the model at least 20 points on 48 new `ordering` and `category` questions. If 10% does not, stop: a few heads are not needed even
-   for the puzzles they were chosen on.
-5. Part B's two sizes, from 50, 35, 25, 15 and 10% kept, are the two largest cuts at which the reasoning set still keeps its loss on fresh ranking-type text closer to the full model's than to the random sets'.
+4. Part A's size is the smallest of 2, 5 and 10% that costs the model at least 20 points on 48 new `category` questions, and at least 10 points more than a random set does. `ordering` is left
+   out because the full model gets only 58.5% of it right. If 10% does not reach that, stop: a few heads are not needed even for a puzzle they were chosen on.
 
-**Rules for part A (proposed).** Ability is measured above chance, as a share of the full model's.
+Part B's sizes are picked the same way at its start: the two largest cuts, from 50, 35, 25, 15 and 10% kept, at which the reasoning set keeps at least half its ability on those 48 questions
+and beats a random set. If fewer than two qualify, only those that do are run.
 
-- **Reasoning heads exist** if switching off the reasoning-specific set lowers the pooled reasoning score by at least 10 points more than the fact-specific set does and than each of the three random
-  sets does, each also by a paired t test over questions, two-sided at 0.05. The direction must hold in every reasoning family that counts.
-- **They are about reasoning, not copying or language,** if in addition ability lost on reasoning is larger than on multi-lookup and on facts (bootstrap 95% interval above 0 for both),
-  everyday loss rises no more than under the worst random set, and at least 90% of the replies on multi-lookup end by themselves with a listed choice.
+**Rules for part A (proposed).** "Points" are plain percentage points of right answers.
+
+- **Reasoning heads exist** if switching off the reasoning-specific set lowers the pooled reasoning score by at least 10 points more than the fact-specific set does and than the average of the three
+  random sets does, and by more than each random set does. The direction must hold in every reasoning family that counts, and the pooled leads must stay above 0 on questions where
+  both replies ended by themselves with a choice.
+- **They are about reasoning, not copying or language,** if in addition the share of ability lost (above chance; chance is 0 for multi-lookup) is larger on reasoning than on multi-lookup and on facts
+  (bootstrap 95% interval above 0 for both), and everyday loss rises no more than under the worst random set.
 
 | Result | Meaning |
 |---|---|
@@ -428,9 +432,9 @@ The 384 limit is checked on the curve's saved replies: the full model's longest 
 | Only swaps falls, not code or timetable | A circuit for one kind of task |
 | Nothing falls more than under random sets | Reasoning is spread out, or other heads take over |
 
-**What it can detect.** With the curve's spread (0.61 per question on `swaps`), the pooled score of 450 questions has a standard error of about 3 points and one family of 150 about 5. So a true
-lead of 10 points over one other set is seen about nine times in ten by the t test, though the 10-point floor then passes only about half the time; a lead of 14 passes the floor about nine times in ten. A family with a
-true lead of 10 points shows the wrong sign about once in 40.
+**What it can detect.** With the curve's spread (0.61 per question on `swaps`), a pooled lead over one set has a standard error of about 3 points on 450 questions, so a lead of 10 is more than three
+standard errors and needs no separate test. All the conditions must hold at once, so the test is strict: a true lead of 10 points passes less than half the time, and only leads well
+above 14 pass reliably. A miss just under the floor is therefore reported as "undecided", not as "no reasoning heads".
 
 **Rules for part B (proposed), only if part A supports it.** The heads kept are "enough" at a size if the reasoning set retains at least half its ability on the pooled reasoning
 families and beats the everyday, fact and both random sets there. Each size takes the largest of its four p values; Holm over the two sizes, 0.05.
@@ -438,13 +442,13 @@ families and beats the everyday, fact and both random sets there. Each size take
 **Prediction.** Swaps falls clearly in part A. Code and timetable are uncertain. Multi-lookup probably falls too, and the likeliest outcome is that it falls about as much. In part B, reasoning
 and everyday sets overlap heavily.
 
-**Cost,** in hours on two T4s. Writing time is scaled from the curve (up to 35 seconds for 16 replies of 512 tokens); gradient time is a guess until the first minutes of Stage 0:
+**Cost,** in hours on two T4s. Writing time is scaled from the curve's damaged models, family by family; gradient time is a guess until the first minutes of Stage 0:
 
 | Stage | Models | Estimate | Hard stop |
 |---|---:|---:|---:|
-| 0: ranking, checks, full model on the new questions | 1 | 1.2 | 1.5 |
-| A: full model scores reused, two chosen and three random sets | 5 | 2.2 | 2.8 |
-| B: five sets at two sizes | 10 | 4.3 | 5.2 |
+| 0: ranking, checks, full model on the new questions | 1 | 1.1 | 1.5 |
+| A: full model scores reused, two chosen and three random sets | 5 | 2.6 | 3.1 |
+| B: five sets at two sizes, reasoning families only | 10 | 3.4 | 4 |
 
 Each stage needs its own go-ahead.
 
