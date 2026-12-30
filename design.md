@@ -563,6 +563,35 @@ word for word, so it tests using a note and not searching for one.
 
 **Cost.** Estimated 1 hour on two T4s, hard stop 1.45, of the 1.72 left this week. Every model is saved as it finishes.
 
+#### Result (30 Dec, 1.45 hours on two T4s, four of five models)
+
+The run reached its time limit before random cut 1, which needs about 20 minutes more. Verdicts below use one random cut in place of two and are **provisional**. Percent right, 150 questions each (144 for working given):
+
+| Part | Full | Math cut | Random cut 0 | Memory cut | Math cut, provisional |
+|---|---:|---:|---:|---:|---|
+| problems | 88.0 | 6.7 | 86.7 | 82.7 | lost |
+| problems asked | 90.0 | 7.3 | 82.0 | 84.0 | lost |
+| working given | 99.3 | 86.8 | 99.3 | 97.9 | unclear |
+| swaps | 90.0 | 21.3 | 62.0 | 94.7 | lost |
+| last swap | 85.3 | 13.3 | 45.3 | 87.3 | lost |
+| copying | 92.0 | 31.3 | 93.3 | 92.7 | lost |
+| facts | 56.0 | 55.3 | 55.3 | 31.3 | kept |
+| facts in notes | 99.3 | 99.3 | 99.3 | 100.0 | kept |
+
+- **The published result repeats.** Problems falls 81 points and facts 1.
+- **The first row of the table fits: copying is not kept.** By the rule set before the run, no name is given to what else is lost. The cut is not specific to math: it breaks a task with no numbers and nothing to work out.
+- **The prediction was wrong.** Asking for equations raises the replies that write one from 6 to 85 of 150, but only 9 of those 85 are right, and the score moves from 6.7% to 7.3%. A lost habit does not explain the loss.
+- **Calculating mostly survives.** With the working given, 86.8% of results are right.
+- **How copying fails.** Item by item, 82% are right against 99% for the full model. Of the 159 wrong items, 87 name another owner from the same text and 72 are left out; the full model leaves out 12 and mixes up none. So names
+  stay readable, but which name goes with which thing gets mixed up. In last swap, the two people who do not move, whose objects only need copying, are right 40% of the time against 95%.
+- **Not all reading is lost.** One fact in the notes is still found 99.3% of the time, where the question is repeated word for word.
+- **Notes can replace memory,** by the rule above: the memory cut loses 24.7 points on facts, has all of them right with notes, and is 5.3 points below the full model on problems.
+- **Swaps is fragile.** A random cut of this size costs 28 points on swaps and 40 on last swap, so only the drop beyond that says something about the math cut.
+
+**Reading, found after the scores and so a new hypothesis:** the cut damages keeping track of which thing goes with which when several are in play. Word problems, swaps and copying all need that. A single lookup and a ready-made sum do not.
+
+**Next, not approved.** Random cut 1, then the math cut's 20 heads alone and its 7,956 neurons alone, to see which of them carries the copying loss: about 1.1 hours. The same test on the other three published models would show whether this is general.
+
 ### 0.5B pilot: 80% of neurons removed
 
 100 questions per score, one seed, 30 calibration documents. Scores are with four examples; chance is 25%, about 9 points either way.
