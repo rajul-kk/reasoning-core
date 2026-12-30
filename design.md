@@ -572,7 +572,7 @@ The run reached its time limit before random cut 1, which needs about 20 minutes
 | problems | 88.0 | 6.7 | 86.7 | 82.7 | lost |
 | problems asked | 90.0 | 7.3 | 82.0 | 84.0 | lost |
 | working given | 99.3 | 86.8 | 99.3 | 97.9 | unclear |
-| swaps | 90.0 | 21.3 | 62.0 | 94.7 | lost |
+| swaps | 90.0 | 19.3 | 62.0 | 94.7 | lost |
 | last swap | 85.3 | 13.3 | 45.3 | 87.3 | lost |
 | copying | 92.0 | 31.3 | 93.3 | 92.7 | lost |
 | facts | 56.0 | 55.3 | 55.3 | 31.3 | kept |
@@ -582,15 +582,52 @@ The run reached its time limit before random cut 1, which needs about 20 minutes
 - **The first row of the table fits: copying is not kept.** By the rule set before the run, no name is given to what else is lost. The cut is not specific to math: it breaks a task with no numbers and nothing to work out.
 - **The prediction was wrong.** Asking for equations raises the replies that write one from 6 to 85 of 150, but only 9 of those 85 are right, and the score moves from 6.7% to 7.3%. A lost habit does not explain the loss.
 - **Calculating mostly survives.** With the working given, 86.8% of results are right.
-- **How copying fails.** Item by item, 82% are right against 99% for the full model. Of the 159 wrong items, 87 name another owner from the same text and 72 are left out; the full model leaves out 12 and mixes up none. So names
-  stay readable, but which name goes with which thing gets mixed up. In last swap, the two people who do not move, whose objects only need copying, are right 40% of the time against 95%.
+- **How copying fails.** In two ways, about equally. Of the 103 wrong answers, 49 only leave something out, nearly always the sixth and last item, 33 only name another owner from the same text, and 21 do both. The full
+  model never mixes up owners and leaves out one item in 12 answers. The first item asked for is right 93% of the time against 100%, and accuracy falls from item to item (93, 89, 89, 87, 83, 53%).
+  In last swap, the two people who do not move, whose objects only need copying, are right 40% of the time against 95%.
+- **The cut model often answers first.** 111 of 150 problems replies open with "ANSWER" and 143 of 150 swaps replies with "Answer:"; no other model does this. It does not explain the loss on problems: asked for equations, the
+  score stays at 7.3%.
 - **Not all reading is lost.** One fact in the notes is still found 99.3% of the time, where the question is repeated word for word.
 - **Notes can replace memory,** by the rule above: the memory cut loses 24.7 points on facts, has all of them right with notes, and is 5.3 points below the full model on problems.
 - **Swaps is fragile.** A random cut of this size costs 28 points on swaps and 40 on last swap, so only the drop beyond that says something about the math cut.
 
-**Reading, found after the scores and so a new hypothesis:** the cut damages keeping track of which thing goes with which when several are in play. Word problems, swaps and copying all need that. A single lookup and a ready-made sum do not.
+**Correction (31 Dec).** Swaps was first scored 21.3%, because the reader took the starting objects after an opening "Answer:" as the answer. Read by the last object named, it is 19.3%. No verdict changes, and no reply in the 7B curve opens this way.
 
-**Next, not approved.** Random cut 1, then the math cut's 20 heads alone and its 7,956 neurons alone, to see which of them carries the copying loss: about 1.1 hours. The same test on the other three published models would show whether this is general.
+**Reading, found after the scores and so a new hypothesis:** the cut damages longer work that draws on several facts. Two causes fit so far: mixing up which thing goes with which, or losing the thread of a list or plan. The scores do not yet separate them. Attention heads that match things to their owners are already known, in this model too (arXiv 2612.44462, 28 Dec 2026; first described in 2310.17191). What is open is whether the published "math circuit" is partly made of them.
+
+#### Follow-up: mixing up, or losing the thread? (written 31 Dec before any of its scores; to run after 2 Jan)
+
+**New parts,** 150 questions each: *one of 2, 8, 16*. That many stated facts, worded as in *copying*, with one owner asked for ("Who owns the cup? Reply with only the name."). Right if that owner and no other from the text is named.
+
+**Models**
+
+| Model | Parts |
+|---|---|
+| Full, math cut, random cut 0, memory cut (saved) | the three new parts |
+| Random cut 1 | all |
+| Math cut's 20 heads alone; its 7,956 neurons alone; the same two halves of random cut 0 | problems, working given, last swap, copying, one of 2, 8 and 16 |
+
+**The math cut's provisional verdicts** become final once both random cuts are in, by the rules above.
+
+**Which half carries a loss?** A half carries it if that half alone is at least 20 points below both full random cuts and below its own random half. Both, one or neither may. Neither means the loss needs both halves together.
+
+**What kind of loss is it?** Loss is points below the full model, for the math cut. First row that fits:
+
+| Pattern | Meaning |
+|---|---|
+| one of 2 loses 20 or more | It cannot match a thing to its owner at all |
+| one of 16 loses 10 or more, and at least 10 more than one of 2 | Matching gets worse as more facts are in play |
+| one of 2, 8 and 16 each lose under 10 | It finds a single match. The copying loss comes from producing several in turn |
+| anything else | Unclear |
+
+The kinds of copying error (left out, mixed up, both) are reported for every model beside this.
+
+**Prediction.** The heads carry the losses on copying and problems, and the neurons alone do not. One of 16 loses 10 or more and one of 2 loses little. This is wrong if one of 16 loses under 10, or if the neurons alone carry the copying loss and
+the heads alone do not.
+
+**Limits.** One model, one published cut, one way of wording a fact. More facts also mean a longer text. A difference between two scores near 90% has a standard error of about 3 to 4 points. Each half has one random half of its own size.
+
+**Cost.** Estimated 1.1 hours on two T4s, hard stop 1.6.
 
 ### 0.5B pilot: 80% of neurons removed
 

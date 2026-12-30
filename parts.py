@@ -17,7 +17,8 @@ import worked
 from prune import mlps, peak_gb
 
 DATA = Path(__file__).parent / "parts.json"  # GSM8K test rows 120-269, TriviaQA validation rows 200-349, and the published cuts
-ARMS = ("none", "math", "random0", "memory", "random1")
+ARMS = ("none", "math", "random0", "memory", "random1", "math heads", "math neurons", "random0 heads", "random0 neurons")
+HALF_PARTS = ("problems", "working given", "last swap", "copying", "one of 2", "one of 8", "one of 16")
 SOLVE = "Solve step by step and end with `ANSWER: <number>`.\n\nProblem: {}"
 ASKED = "Solve step by step. Write out every calculation as an equation, such as 3 * 4 = 12. End with `ANSWER: <number>`.\n\nProblem: {}"
 NUMBER = r"-?\d[\d,]*(?:\.\d+)?|-?\.\d+"
@@ -77,13 +78,16 @@ def last_swap(questions):
     return out
 
 
-def copying(n):
+def copying(n, given=8, wanted=6):
     rng, p, out = random.Random("copying"), tasks.pools("test"), []
     for _ in range(n):
-        owners = dict(zip(rng.sample(p["things"], 8), rng.sample(p["names"], 8)))
-        asked = rng.sample(list(owners), 6)
+        owners = dict(zip(rng.sample(p["things"], given), rng.sample(p["names"], given)))
+        asked = rng.sample(list(owners), wanted)
         text = " ".join(f"The {t} belongs to {o}." for t, o in owners.items())
-        out.append({"prompt": f"{text}\n\nWrite who owns each of these, in this order, one per line, as 'thing: owner': {', '.join(asked)}.",
+        task = f"Write who owns each of these, in this order, one per line, as 'thing: owner': {', '.join(asked)}."
+        if wanted == 1:
+            task = f"Who owns the {asked[0]}? Reply with only the name."
+        out.append({"prompt": f"{text}\n\n{task}",
                     "start": "", "want": {t: owners[t] for t in asked}})
     return out
 
@@ -123,6 +127,9 @@ def right(part, x, reply):
         return worked.choice(reply, x["question"], "steps") == want
     if part in ("last swap", "copying"):
         return all(told(reply, want))
+    if part.startswith("one of"):
+        owners = re.findall(r"belongs to (\w+)\.", x["prompt"])
+        return [o for o in owners if re.search(rf"\b{o}\b", reply)] == list(want.values())
     said = f" {plain(reply)} "  # whole words, so that "O" is not found in "one"
     return any(f" {plain(a)} " in said for a in want if len(plain(a)) > 1 or a == want[0])
 
@@ -134,6 +141,7 @@ def build(data, n):
     return {"problems": (problems(rows, SOLVE), 384), "problems asked": (problems(rows, ASKED), 384), "working given": (working(rows), 12),
             "swaps": ([{"prompt": worked.ask(q, "steps"), "start": "", "want": q["answer"], "question": q} for q in swaps], 384),
             "last swap": (last_swap(swaps), 48), "copying": (copying(n), 80),
+            **{f"one of {k}": (copying(n, k, 1), 16) for k in (2, 8, 16)},
             "facts": (trivia(facts, False), 24), "facts in notes": (trivia(facts, True), 24)}
 
 
@@ -142,6 +150,11 @@ def random_like(cut, seed, n_neurons, n_heads):
     rng = random.Random(seed)
     pick = lambda total, taken: sorted(rng.sample(sorted(set(range(total)) - set(taken)), len(taken)))
     return {i: {"neurons": pick(n_neurons, c["neurons"]), "heads": pick(n_heads, c["heads"])} for i, c in cut.items()}
+
+
+def half(cut, kind):
+    """Only the heads or only the neurons of a cut."""
+    return {i: {"neurons": [], "heads": [], kind: c[kind]} for i, c in cut.items()}
 
 
 def columns(model, i, c):
@@ -192,14 +205,22 @@ def verdict(part, full, cut, randoms):
     return "kept" if cut >= full - 10 else "unclear"
 
 
+def rescored(result, parts):
+    """The same replies read again, so that every arm is read by the present rules."""
+    return {p: r | {"correct": [int(right(p, x, text)) for x, (text, _) in zip(parts[p][0], r["replies"])]} for p, r in result.items()}
+
+
 def report(results):
-    randoms = [a for a in results if a.startswith("random")]
     for part in results["none"]:
-        p = {a: percent(r, part) for a, r in results.items()}
-        said = verdict(part, p["none"], p["math"], [p[r] for r in randoms]) if "math" in p and randoms else ""
+        p = {a: percent(r, part) for a, r in results.items() if part in r}
+        said = {}
+        for a in ("math", "math heads", "math neurons"):
+            randoms = [p[r] for r in ("random0", "random1", a.replace("math", "random0")) if r in p]
+            if a in p and randoms:
+                said[a] = verdict(part, p["none"], p[a], randoms)
         print(f"{part:15}", " ".join(f"{a} {v:5.1f}" for a, v in p.items()), said)
     for a, r in results.items():
-        for part in ("problems", "problems asked"):
+        for part in {"problems", "problems asked"} & set(r):
             wrote = [bool(re.search(r"=\s*[^\d\n]{0,3}\d", text)) for text, _ in r[part]["replies"]]
             print(f"{a}, {part}: {100 * sum(wrote) / len(wrote):.0f}% of replies write a calculation")
 
@@ -207,7 +228,7 @@ def report(results):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default="Qwen/Qwen2.5-7B-Instruct")
-    ap.add_argument("--out", required=True, help="one file per arm; finished arms are skipped")
+    ap.add_argument("--out", required=True, help="one file per arm; parts already in it are skipped")
     ap.add_argument("--arms", nargs="+", default=ARMS)
     ap.add_argument("--n", type=int, default=150, help="questions per part")
     ap.add_argument("--dtype", default="float16")
@@ -217,24 +238,24 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     data = json.loads(DATA.read_text(encoding="utf8"))
+    parts = build(data, args.n)
     if not args.verdict:
         from transformers import AutoModelForCausalLM, AutoTokenizer
         tok = AutoTokenizer.from_pretrained(args.model)
         model = AutoModelForCausalLM.from_pretrained(args.model, dtype=getattr(torch, args.dtype),
                                                      device_map="auto" if torch.cuda.is_available() else None).eval()
-        parts = build(data, args.n)
-        cuts = {"none": {}, **data["cuts"], **{f"random{s}": random_like(data["cuts"]["math"], s, model.config.intermediate_size,
-                                                                         model.config.num_attention_heads) for s in (0, 1)}}
+        math = data["cuts"]["math"]
+        cuts = {"none": {}, **data["cuts"], **{f"random{s}": random_like(math, s, model.config.intermediate_size, model.config.num_attention_heads) for s in (0, 1)}}
+        cuts |= {f"{arm} {kind}": half(cuts[arm], kind) for arm in ("math", "random0") for kind in ("heads", "neurons")}
         for arm in args.arms:
-            if (out / f"{arm}.json").exists():
-                continue
+            saved = json.loads((out / f"{arm}.json").read_text(encoding="utf8")) if (out / f"{arm}.json").exists() else {}
             restore = switch_off(model, cuts[arm])
-            result = score(model, tok, parts, args.batch)
+            result = saved | score(model, tok, {p: x for p, x in parts.items() if p not in saved and (" " not in arm or p in HALF_PARTS)}, args.batch)
             restore()
             torch.cuda.empty_cache()
             (out / f"{arm}.json").write_text(json.dumps(result), encoding="utf8")
             print(arm, {p: (round(percent(result, p), 1), round(r["seconds"])) for p, r in result.items()}, f"peak {peak_gb():.1f} GB", flush=True)
-    report({a: json.loads((out / f"{a}.json").read_text(encoding="utf8")) for a in ARMS if (out / f"{a}.json").exists()})
+    report({a: rescored(json.loads((out / f"{a}.json").read_text(encoding="utf8")), parts) for a in ARMS if (out / f"{a}.json").exists()})
 
 
 if __name__ == "__main__":

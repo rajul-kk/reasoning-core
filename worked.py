@@ -28,9 +28,14 @@ def chat(tok, prompt):
 
 
 def choice(reply, q, style):
-    """Index of the first option named after the last 'answer:' or 'answer is'; None if there is none or it is refused."""
+    """Index of the first option named after the last 'answer:' or 'answer is'; None if there is none or it is refused.
+
+    A reply that opens with a bare 'Answer:' and then works it out counts by the last option it names, unless it gives a later answer.
+    """
     reply = re.sub(re.escape(q["ask"]), "", reply, flags=re.I)
     reply = re.sub(r"\b(north|south)[ -](east|west)", r"\1\2", reply, flags=re.I)
+    body = re.sub(r"^\s*answer:\s*\n\s*\n", "", reply, flags=re.I)
+    opened, reply = body != reply, body
     tails = [reply[m.end():] for m in re.finditer(r"\banswer(\W{0,4}:| is\b)", reply, re.I)][::-1]
     for tail in tails + ([reply] if style == "direct" else []):
         found = [(m.start(), i) for i, o in enumerate(q["options"])  # element symbols such as In and As are also words
@@ -38,7 +43,8 @@ def choice(reply, q, style):
         if found:
             start, pick = min(found)
             return None if re.search(r"\b(none|neither|not?)\b", tail[:start], re.I) else pick
-    return None
+    named = [(m.start(), i) for i, o in enumerate(q["options"]) for m in re.finditer(rf"\b{re.escape(o)}\b", reply, re.I if len(o) > 2 else 0)]
+    return max(named)[1] if opened and named else None
 
 
 @torch.no_grad()

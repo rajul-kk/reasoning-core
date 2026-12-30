@@ -42,6 +42,16 @@ def test_copying_needs_every_owner():
     assert all(f"The {t} belongs to {o}." in x["prompt"] for t, o in x["want"].items())
 
 
+def test_one_fact_among_many():
+    for given in (2, 8, 16):
+        x = parts.copying(1, given, 1)[0]
+        (thing, owner), = x["want"].items()
+        assert x["prompt"].count("belongs to") == given
+        other = next(o for o in re.findall(r"belongs to (\w+)", x["prompt"]) if o != owner)
+        for reply, ok in ((owner, True), (f"{owner} owns the {thing}.", True), (other, False), (f"{owner} and {other}", False), ("Nobody", False)):
+            assert parts.right(f"one of {given}", x, reply) == ok
+
+
 @pytest.mark.parametrize("reply, said", [("so 3 + 4 = 7. ANSWER: 1,250", 1250), ("**ANSWER: $7.50**", 7.5), ("it is 12 or 13", 13), ("none", None)])
 def test_word_problem_answers(reply, said):
     assert parts.last_answer(reply) == said
@@ -69,6 +79,15 @@ def test_a_cut_zeroes_only_its_units_and_comes_back(tiny):  # noqa: F811
         parts.switch_off(tiny, {"1": cut["1"] | {"size": 99.0}})
 
 
+def test_each_half_of_a_cut_leaves_the_other_alone(tiny):  # noqa: F811
+    cut, layer = {"1": {"neurons": [3], "heads": [2], "size": 9.0}}, tiny.model.layers[1]
+    for kind, zeroed, whole in (("heads", layer.self_attn.o_proj, layer.mlp.down_proj), ("neurons", layer.mlp.down_proj, layer.self_attn.o_proj)):
+        restore = parts.switch_off(tiny, parts.half(cut, kind))
+        assert (zeroed.weight == 0).any() and not (whole.weight == 0).any()
+        restore()
+        assert not (zeroed.weight == 0).any()
+
+
 def test_random_cuts_match_the_published_one_by_layer():
     math = DATA["cuts"]["math"]
     assert sum(len(c["neurons"]) for c in math.values()) == 7956 and sum(len(c["heads"]) for c in math.values()) == 20
@@ -83,6 +102,23 @@ def test_random_cuts_match_the_published_one_by_layer():
                                                       (80, 10, (80, 80), "not usable")])
 def test_part_verdicts(full, cut, randoms, said):
     assert parts.verdict("copying", full, cut, randoms) == said
+
+
+def test_an_opening_answer_line_is_not_the_answer():
+    q = {"ask": "At the end, Judy has the", "options": ["cup", "shirt", "card", "bag"]}
+    work = "Answer:\n\nTo solve this step by step: at the start, Judy has the cup.\n\nAt the end, Judy has the shirt."
+    assert worked.choice(work, q, "steps") == 1
+    assert worked.choice(work + "\n\nAnswer: card", q, "steps") == 2
+    assert worked.choice("Answer: bag\n\nJudy has the cup.", q, "steps") == 3
+    assert worked.choice("Judy has the cup.", q, "steps") is None
+
+
+def test_report_copes_with_an_unfinished_arm(capsys):
+    done = {p: {"correct": [1, 1], "replies": [["3 = 3", True]] * 2} for p in ("problems", "problems asked", "copying")}
+    short = {"copying": {"correct": [0, 0], "replies": [["", True]] * 2}}
+    parts.report({"none": done, "random0": done, "math": done | short, "math heads": short})
+    said = capsys.readouterr().out
+    assert "'math': 'lost', 'math heads': 'lost'" in said
 
 
 def test_replies_continue_a_given_start(tiny):  # noqa: F811
