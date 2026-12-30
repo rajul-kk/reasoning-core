@@ -1,6 +1,6 @@
 # How small can the reasoning core get? Shrink-curve design
 
-Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B all fail the entry rule when they answer in one word; 7B passes when it writes out its steps. A timing run has scored the full 7B and one pruned copy. 0.5B has been pruned as a pilot.
+Status: approved 29 Dec 2026, with 7B added at the owner's request. The questions (`tasks.py`, `facts.py`) and pruning code (`prune.py`) are written; 0.5B, 1.5B and 7B all fail the entry rule when they answer in one word; 7B passes when it writes out its steps. A timing run has scored the full 7B and one pruned copy, and the first 7B curve is approved. 0.5B has been pruned as a pilot.
 
 ## Question and why
 
@@ -92,7 +92,7 @@ choose neurons or in the worked examples.
 | Random, 3 seeds | Random neurons, same number per layer as the reasoning arm | Whether the choice of neurons matters |
 
 - **Repair:** the output weights of the kept neurons are refitted once by ridge regression, as in the Qwen4 experiment.
-  All arms use the same half-reasoning, half-recall calibration text. There is no gradient training.
+  All arms use the same half-reasoning, half-recall calibration text. The first 7B curve adds a third part, everyday text. There is no gradient training.
 - The reasoning arm is also run without repair at 80, 95 and 99%, to show how much the repair contributes.
 
 ## Reading the results
@@ -191,18 +191,37 @@ answers need their own scoring, calibration text and cost estimate.
   those the last option named is the right one.
 - 7B: 1 of 800 written answers names no listed choice, none was cut off, and none names several choices after "Answer:".
 
-#### First curve for 7B (building approved 30 Dec; the full run is not)
+#### First curve for 7B (approved 30 Dec, hard stop at 4.5 GPU hours; rules written before the run)
 
 `prune.py --written` scores and calibrates on chat replies that write out the steps.
 
 - **Scores:** `category`, `swaps` (held out), `recall` and `chain`, 100 questions each. All four are asked in the same written form with up to 512
   tokens, because damage builds up over a long reply: scoring recall on one word and reasoning on 200 would make reasoning look weaker.
-- **Calibration:** the full model's own written replies to calib-split questions, about 90 from `ordering` and `category` and 90 from recall.
-  Test names and facts never appear in them. The replies are not checked for being right.
-- **Arms:** reasoning, recall and random (one seed), all evened, at 20, 40, 60, 80 and 90% removed, plus the full model: 16 models.
+- **Choosing neurons:** the full model's own written replies to calib-split questions, about 90 from `ordering` and `category` and 90 from recall.
+  Test names and facts never appear in the questions. The replies are not checked for being right.
+- **Repair text:** a third each of those two and of the model's replies to 90 everyday requests (stories, how-tos, emails), the same for every arm. The
+  everyday third is new since the timing run, where broken language hid the reasoning. It does not help choose neurons.
+- **Arms:** reasoning, recall and random (one seed), all evened, at 20, 40, 60 and 80% removed, plus the full model: 13 models. 90% is dropped
+  because `swaps` had already collapsed at 80%.
+- **Order:** full model, then all three arms at 60, 40, 80 and 20%, so an early stop still leaves complete comparisons.
+- **Speed:** every model's repair is fitted in one pass, instead of reading 38 GB of statistics back for each. Estimated 2 to 4 hours, not measured.
+  The code differs from the timing run, so its scores do not join the curve.
+
+How it will be read:
+
+- **Main comparison:** `swaps` in the reasoning arm against the recall and random arms at the same level, by a two-sided paired sign test on the
+  same 100 questions. A level counts only if the reasoning arm beats both, so each level takes the larger of its two p values, and the four
+  levels are corrected together (Holm, 0.05).
+- **A reusable core** at a level needs that win, at least 50% retained ability on `swaps` (the line for "collapsed" above), and a pass on the language check.
+  If the recall or random arm fails the language check there, the claim is only that this set keeps the model working, not that it holds reasoning
+  the other sets lack.
+- `category` alone surviving is a task circuit: it helped choose the neurons. No win means this run cannot show that the choice of neurons matters.
+- **Separation** is read only at levels with a reusable core. It needs `recall` higher in the recall arm than in the reasoning arm there, by the same
+  two-sided test, corrected over those levels (Holm, 0.05).
+- **Language check:** the share of `swaps` replies that name all four listed objects, beside every score. An arm fails it under 80% of the full
+  model's share, and its `swaps` score is then reported as "language lost", not as reasoning lost.
 - **Resolution:** with 100 questions a score near 50% is known to about 10 points either way. That can show a collapse, not the 10% "impaired" point.
-- **Timing run first** (at most 1 GPU hour): the full model, reasoning at 80% and 20%, then random at 90%, in that order. It gives the time and memory of
-  calibration, repair and scoring. Its scores join the curve only if the code and settings stay the same.
+  One random seed cannot show the spread between seeds.
 - A pruned model can lose the "Answer:" format before it loses the reasoning, as 1.5B shows. Replies without a choice are reported beside every score.
 
 #### Timing run (30 Dec, 57 minutes, stopped at its limit)
@@ -262,8 +281,7 @@ Two of the four models finished. 100 questions per score; "no answer" counts rep
 - 1.5B and 7B run on Kaggle. 7B is about 15.2 GB at 16-bit, so it is split over two T4s. It is not compressed to
   4-bit, because that would mix a second kind of damage into the pruning result.
 - Outputs stay on D:.
-- Before 7B: calibration as written needs about 8.6 GB of extra GPU memory and 40 GB of disk, and 16-bit `bfloat16` is slow
-  on a T4. Hold one layer at a time, avoid saving every matrix, and use `float16`.
+- `bfloat16` is slow on a T4, so 7B uses `float16`. The refitted weights of 12 pruned copies take about 25 GB of temporary disk.
 
 ## Limits
 

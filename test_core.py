@@ -167,6 +167,12 @@ def test_splits_share_no_names_or_facts():
         assert not (a & b or a & c or b & c) and min(map(len, (a, b, c))) >= 4, key
 
 
+def test_everyday_requests_name_no_test_word():
+    asked = {w for p in tasks.EVERYDAY for w in re.findall(r"\w+", p.lower())}
+    assert len(set(tasks.EVERYDAY)) == 90
+    assert not asked & {str(x).lower() for pool in tasks.pools("test").values() for x in pool}
+
+
 def test_suite_reuses_the_same_questions_in_every_condition():
     s = tasks.suite(40, 0, first)
     for family in tasks.FAMILIES:
@@ -182,34 +188,33 @@ def tiny():
 
 
 @pytest.fixture(scope="module")
-def calibrated(tiny, tmp_path_factory):
-    cache = tmp_path_factory.mktemp("cache")
+def calibrated(tiny):
     docs = {d: [torch.tensor(TOK(x)["input_ids"]) for x in tasks.calibration(d, 4, 0, first)] for d in ("reasoning", "recall")}
-    return cache, docs, prune.rankings(tiny, prune.calibrate(tiny, docs, cache))
+    return docs, prune.rankings(tiny, prune.calibrate(tiny, docs))
 
 
-def test_zero_percent_is_the_original_and_hundred_removes_the_mlp(tiny, calibrated):
-    cache, _, scores = calibrated
+def test_zero_percent_is_the_original_and_hundred_removes_the_mlp(tiny, calibrated, tmp_path):
+    docs, scores = calibrated
     x = torch.arange(50)[None]
     before, originals = tiny(x).logits.detach(), [m.down_proj.weight.detach().clone() for m in prune.mlps(tiny)]
-    prune.apply(tiny, originals, prune.kept(scores, "reasoning", 0), cache, True)
-    assert torch.equal(tiny(x).logits, before)
-    prune.apply(tiny, originals, prune.kept(scores, "reasoning", 100), cache, True)
-    assert all(not m.down_proj.weight.any() for m in prune.mlps(tiny))
-    prune.apply(tiny, originals, prune.kept(scores, "reasoning", 0), cache, True)
-    assert torch.equal(tiny(x).logits, before)
+    masks = {str(p): prune.kept(scores, "reasoning", p) for p in (0, 50, 100)}
+    prune.repair(tiny, docs, masks, tmp_path)
+    for p, same in (("0", True), ("50", False), ("100", False), ("0", True)):
+        prune.apply(tiny, originals, masks[p], tmp_path / p)
+        assert torch.equal(tiny(x).logits, before) == same
+        assert all(not m.down_proj.weight[:, ~k].any() for m, k in zip(prune.mlps(tiny), masks[p]))
 
 
 def test_masks_have_the_right_size_and_random_matches_layers(calibrated):
-    _, _, scores = calibrated
+    scores = calibrated[1]
     a, r, s = (prune.kept(scores, arm, 80) for arm in ("reasoning", "random0", "random1"))
     assert a.sum() == r.sum() == 192 - round(192 * 0.8)
     assert torch.equal(a.sum(1), r.sum(1)) and not torch.equal(r, s)
     assert set(a.flatten().nonzero().flatten().tolist()) == set(scores["reasoning"].flatten().topk(int(a.sum())).indices.tolist())
 
 
-def test_refit_lowers_the_output_error(tiny, calibrated):
-    cache, docs, scores = calibrated
+def test_refit_lowers_the_output_error(tiny, calibrated, monkeypatch):
+    docs, scores = calibrated
     mlp, keep = prune.mlps(tiny)[1], prune.kept(scores, "random0", 50)[1]
     w, seen = mlp.down_proj.weight.detach().clone(), []
     handle = mlp.down_proj.register_forward_pre_hook(lambda _, a: seen.append(a[0].detach().reshape(-1, 64)))
@@ -217,8 +222,10 @@ def test_refit_lowers_the_output_error(tiny, calibrated):
     handle.remove()
     h = seen[0]
     error = lambda v: (h @ v.T - h @ w.T).pow(2).mean().item()
-    fixed = prune.refit(w, torch.load(cache / "gram_1.pt"), keep)
+    fixed = prune.refit(w, h.T @ h / len(h), keep)
     assert not fixed[:, ~keep].any() and error(fixed) < 0.8 * error(w * keep)
+    monkeypatch.setattr(torch.linalg, "cholesky_ex", lambda a: (a, torch.tensor(1)))
+    assert torch.allclose(prune.refit(w, h.T @ h / len(h), keep), fixed, atol=1e-4)
 
 
 def test_shared_examples_and_padding_do_not_change_scores(tiny):
@@ -240,10 +247,10 @@ def test_sixteen_bit_weights_with_32_bit_maths_score_like_32_bit(tiny):
 
 
 def test_even_ranking_ignores_layer_size(calibrated):
-    scores = {k: v * torch.tensor([[1.0], [10.0], [100.0]]) for k, v in calibrated[2].items()}
+    scores = {k: v * torch.tensor([[1.0], [10.0], [100.0]]) for k, v in calibrated[1].items()}
     for arm in ("reasoning-even", "recall-even", "random0-even"):
-        assert torch.equal(prune.kept(scores, arm, 80), prune.kept(calibrated[2], arm, 80))
-    assert not torch.equal(prune.kept(scores, "reasoning", 80), prune.kept(calibrated[2], "reasoning", 80))
+        assert torch.equal(prune.kept(scores, arm, 80), prune.kept(calibrated[1], arm, 80))
+    assert not torch.equal(prune.kept(scores, "reasoning", 80), prune.kept(calibrated[1], "reasoning", 80))
 
 
 @pytest.mark.parametrize("reply, style, expected", [
@@ -281,7 +288,7 @@ def test_short_symbols_are_not_read_out_of_words():
 
 
 def test_written_calibration_uses_only_calib_questions(tiny):
-    docs = {d: prune.written_documents(tiny, TOK, d, 6, 0, first, 3, 4) for d in ("reasoning", "recall")}
+    docs = {d: prune.written_documents(tiny, TOK, d, 6, 0, first, 3, 4) for d in ("reasoning", "recall", "everyday")}
     assert all(len(v) == 6 and all(x.endswith(TOK.eos_token) for x in v) for v in docs.values())
     unseen = {q["ask"] for f in prune.WRITTEN for q in tasks.make(f, "test", 100, 0, first)}
     assert not any(x in doc for v in docs.values() for doc in v for x in unseen)
@@ -295,16 +302,27 @@ def test_written_scores_cover_every_family(tiny):
         assert len(v["correct"]) == len(v["replies"]) == 3 and sum(v["correct"]) <= 3 - v["picked"].count(None)
 
 
-def test_calibration_does_not_depend_on_how_layers_are_grouped(tiny, calibrated, tmp_path):
-    cache, docs, _ = calibrated
-    prune.calibrate(tiny, docs, tmp_path, at_once=2)
-    a, b = (torch.load(c / "means.pt") for c in (cache, tmp_path))
-    assert all(torch.allclose(a[d], b[d]) for d in docs)
-    for i in range(3):
-        assert torch.allclose(torch.load(cache / f"gram_{i}.pt"), torch.load(tmp_path / f"gram_{i}.pt"), atol=1e-6)
+def test_repair_does_not_depend_on_how_layers_are_grouped(tiny, calibrated, tmp_path):
+    docs, scores = calibrated
+    masks = {arm: prune.kept(scores, arm, 50) for arm in ("reasoning", "random0")}
+    for size in (1, 3):
+        prune.repair(tiny, docs, masks, tmp_path / str(size), at_once=size)
+    for arm, mask in masks.items():
+        for i in range(3):
+            a, b = (torch.load(tmp_path / str(size) / f"{arm}_{i}.pt") for size in (1, 3))
+            assert a.shape[1] == mask[i].sum() and torch.allclose(a, b, atol=1e-5)
 
 
-def test_calibration_frees_one_pass_before_the_next(tiny, calibrated, tmp_path, monkeypatch):
+def test_repair_weighs_every_domain_alike(tiny, calibrated, tmp_path):
+    docs, scores = calibrated
+    mask = {"m": prune.kept(scores, "random0", 50)}
+    more = {**docs, "recall": docs["recall"] * 3}
+    for folder, d in (("a", docs), ("b", more)):
+        prune.repair(tiny, d, mask, tmp_path / folder)
+    assert all(torch.allclose(*(torch.load(tmp_path / f / f"m_{i}.pt") for f in "ab"), atol=1e-4) for i in range(3))
+
+
+def test_repair_frees_one_pass_before_the_next(tiny, calibrated, tmp_path, monkeypatch):
     made, most, zeros = [], [], torch.zeros
 
     def counted(*size, **kw):
@@ -314,7 +332,7 @@ def test_calibration_frees_one_pass_before_the_next(tiny, calibrated, tmp_path, 
             most.append(sum(r() is not None for r in made))
         return out
     monkeypatch.setattr(torch, "zeros", counted)
-    prune.calibrate(tiny, calibrated[1], tmp_path, at_once=1)
+    prune.repair(tiny, calibrated[0], {"m": prune.kept(calibrated[1], "reasoning", 50)}, tmp_path, at_once=1)
     assert len(made) == 3 and max(most) == 1
 
 

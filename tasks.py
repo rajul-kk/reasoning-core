@@ -240,6 +240,16 @@ def suite(n, seed, first, families=FAMILIES):
     return dict(out)
 
 
+EVERYDAY = [form.format(topic) for topic in (
+    "baking bread", "planting tomatoes", "learning to sing", "cleaning a kitchen", "training a puppy", "riding a bicycle",
+    "painting a bedroom", "packing for a trip", "fixing a leaking tap", "keeping a diary", "hosting a dinner", "growing herbs",
+    "knitting a scarf", "going camping", "mending a fence", "learning to swim", "making soup", "saving money",
+    "sorting old photos", "taking the bus to work", "running a bake sale", "caring for a cat", "choosing new shoes",
+    "building a bookshelf", "starting a book club", "washing a car", "watching birds", "moving house", "making jam",
+    "jogging in the morning") for form in ("Write a short story about {}.", "Explain to a beginner how to get started with {}.",
+                                           "Write a friendly email to a neighbour about {}.")]
+
+
 def calibration(domain, n_docs, seed, first):
     """Documents of solved calib-split questions, about 400 tokens each."""
     rng, docs = random.Random(f"calib-{domain}-{seed}"), []

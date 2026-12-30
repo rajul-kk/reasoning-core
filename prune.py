@@ -46,40 +46,59 @@ def pad(rows, device):
 
 
 @torch.no_grad()
-def calibrate(model, docs, cache, at_once=6):
-    """Mean |activation| per neuron and domain; activation cross-products over both domains, one file per layer.
+def watch(model, docs, layers, see):
+    """Read every document, handing each listed layer's MLP activations to see(layer, domain, activations)."""
+    def hook(i, domain):
+        def read(_, args):  # returns nothing: a returned value would replace the layer's input
+            see(i, domain, args[0].flatten(0, 1).float())
+        return read
 
-    The cross-products are large, so only `at_once` layers are held per pass, spaced out so that two GPUs share them.
+    for domain, rows in docs.items():
+        handles = [mlps(model)[i].down_proj.register_forward_pre_hook(hook(i, domain)) for i in layers]
+        for r in rows:
+            model.model(input_ids=r[None], use_cache=False)
+        for h in handles:
+            h.remove()
+
+
+def calibrate(model, docs):
+    """Mean |activation| per neuron and domain."""
+    n = mlps(model)[0].down_proj.in_features
+    means = {d: torch.zeros(len(mlps(model)), n) for d in docs}
+    total = {d: sum(r.numel() for r in rows) for d, rows in docs.items()}
+
+    def see(i, domain, h):
+        means[domain][i] += h.abs().sum(0).cpu() / total[domain]
+    watch(model, docs, range(len(mlps(model))), see)
+    return means
+
+
+@torch.no_grad()
+def repair(model, docs, masks, cache, at_once=6):
+    """Refit the unpruned model's output weights for every mask, weighing each domain alike; one file per mask and layer.
+
+    The activation cross-products are large, so `at_once` layers are read per pass, spaced out so that two GPUs share
+    them, and wait in main memory while one layer at a time is refitted.
     """
     layers = mlps(model)
     n = layers[0].down_proj.in_features
-    means = {d: torch.zeros(len(layers), n) for d in docs}
+    total = {d: sum(r.numel() for r in rows) for d, rows in docs.items()}
     cache.mkdir(parents=True, exist_ok=True)
     passes = -(-len(layers) // at_once)
     for part in (range(len(layers))[i::passes] for i in range(passes)):
         gram = {i: torch.zeros(n, n, device=layers[i].down_proj.weight.device) for i in part}
-
-        def hook(i, domain, total, gram=gram):
-            def add(_, args):
-                h = args[0].reshape(-1, n).float()
-                means[domain][i] += h.abs().sum(0).cpu() / total
-                gram[i].addmm_(h.T, h, alpha=0.5 / total)
-            return add
-
-        for domain, rows in docs.items():
-            total = sum(r.numel() for r in rows)
-            handles = [layers[i].down_proj.register_forward_pre_hook(hook(i, domain, total)) for i in part]
-            for r in rows:
-                model.model(input_ids=r[None], use_cache=False)
-            for h in handles:
-                h.remove()
-        while gram:  # emptied here, or the next pass would be allocated on top of this one
-            i, g = gram.popitem()
-            torch.save(g.cpu(), cache / f"gram_{i}.pt")
-            del g
+        watch(model, docs, part, lambda i, d, h: gram[i].addmm_(h.T, h, alpha=1 / len(docs) / total[d]))
+        for i in part:
+            gram[i] = gram[i].cpu()
         torch.cuda.empty_cache()
-    torch.save(means, cache / "means.pt")
-    return means
+        for i in part:
+            weight, g = layers[i].down_proj.weight, gram.pop(i)
+            g = g.to(weight.device)
+            for name, mask in masks.items():
+                keep = mask[i].to(weight.device)
+                torch.save(refit(weight, g, keep)[:, keep].to(weight.dtype).cpu(), cache / f"{name}_{i}.pt")
+            del g
+            torch.cuda.empty_cache()
 
 
 def rankings(model, means):
@@ -113,24 +132,29 @@ def refit(weight, gram, keep):
     if keep.all() or not keep.any():
         out[:, keep] = w[:, keep]
         return out
-    a = gram[keep][:, keep]
+    rows = gram[keep]
+    a, b = rows[:, keep], rows[:, ~keep] @ w[:, ~keep].T
+    del rows
     scale = a.diagonal().clamp_min(1e-12)
     a.diagonal().add_(RIDGE * scale)
     d = scale.rsqrt()
     a.mul_(d[:, None]).mul_(d[None])
-    b = (gram[keep][:, ~keep] @ w[:, ~keep].T) * d[:, None]
-    out[:, keep] = w[:, keep] + (torch.cholesky_solve(b, torch.linalg.cholesky(a)) * d[:, None]).T
+    b *= d[:, None]
+    low, failed = torch.linalg.cholesky_ex(a)
+    if failed:  # 32-bit rounding can make a large matrix look singular; the GPU has no room for it in 64-bit
+        a, b = a.cpu().double(), b.cpu().double()
+        low = torch.linalg.cholesky(a)
+    out[:, keep] = w[:, keep] + (torch.cholesky_solve(b, low).to(d) * d[:, None]).T
     return out
 
 
 @torch.no_grad()
-def apply(model, originals, mask, cache, repair):
+def apply(model, originals, mask, repaired=None):
+    """Zero the dropped columns; `repaired` is the start of the file names holding the refitted kept ones."""
     for i, m in enumerate(mlps(model)):
-        w, keep = originals[i].to(m.down_proj.weight.device), mask[i].to(m.down_proj.weight.device)
-        if repair and not keep.all() and keep.any():
-            w = refit(w, torch.load(cache / f"gram_{i}.pt", mmap=True).to(w.device), keep)
-        else:
-            w = w * keep
+        w = originals[i] * mask[i]
+        if repaired:
+            w[:, mask[i]] = torch.load(f"{repaired}_{i}.pt")
         m.down_proj.weight.copy_(w)
 
 
@@ -183,12 +207,21 @@ def evaluate_written(model, tok, questions, batch, limit):
 
 
 def written_documents(model, tok, domain, n, seed, first, batch, limit):
-    """Calib-split chats with the model's own written replies, for the used reasoning families or for real facts."""
+    """Chats with the model's own written replies: calib-split reasoning or fact questions, or everyday requests."""
     import worked
     families = tasks.USED if domain == "reasoning" else ("recall",)
-    prompts = [worked.ask(q, "steps") for f in families for q in tasks.make(f, "calib", n // len(families), seed, first)]
+    prompts = tasks.EVERYDAY[:n] if domain == "everyday" else [
+        worked.ask(q, "steps") for f in families for q in tasks.make(f, "calib", n // len(families), seed, first)]
     said = worked.replies(model, tok, prompts, limit, batch)
     return [worked.chat(tok, p) + text + tok.eos_token for p, (text, _) in zip(prompts, said)]
+
+
+def name(config):
+    return config.replace(":", "_")
+
+
+def repaired(config):
+    return not config.startswith("none") and "raw" not in config.split(":")[0].split("-")
 
 
 def peak_gb():
@@ -206,7 +239,7 @@ def main():
                     "recall, randomN; add -even to rank layers on an equal footing, -raw to skip the refit")
     ap.add_argument("--written", action="store_true", help="score and calibrate on chat replies that write out the steps")
     ap.add_argument("--limit", type=int, default=512, help="longest written reply, in tokens")
-    ap.add_argument("--cache", help="folder for the activation statistics, 40 GB at 7B; default OUT/cache")
+    ap.add_argument("--cache", help="folder for the refitted weights, up to 4 GB per model at 7B; default OUT/cache")
     ap.add_argument("--families", nargs="+", choices=tasks.FAMILIES)
     ap.add_argument("--n", type=int, default=200, help="questions per family and condition")
     ap.add_argument("--docs", type=int, default=60, help="calibration documents per domain")
@@ -214,6 +247,8 @@ def main():
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
+    if any(c.startswith("none") and c not in ("none:0", "none:100") for c in args.configs):
+        ap.error("the 'none' arm is only for 0 and 100 percent")
     args.families = args.families or (WRITTEN if args.written else tasks.FAMILIES)
 
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -230,51 +265,47 @@ def main():
         raise SystemExit(f"{out} holds results from other code or settings; use a new --out")
     stamp.write_text(json.dumps(setup, indent=1))
 
+    todo = [c for c in args.configs if not (out / f"{name(c)}.json").exists()]
+    print("already done:", [c for c in args.configs if c not in todo])
+    if not todo:
+        return
     model = AutoModelForCausalLM.from_pretrained(args.model, dtype=getattr(torch, args.dtype), low_cpu_mem_usage=True,
                                                  device_map="auto" if torch.cuda.is_available() else None).eval()
     if not torch.cuda.is_available() and args.dtype != "float32":
         compute_in_float32(model)
-    cache, scores = Path(args.cache or out / "cache"), None
     originals = [m.down_proj.weight.detach().cpu().clone() for m in mlps(model)]
-    for config in args.configs:
-        arm, percent = config.split(":")
-        path = out / f"{arm}_{percent}.json"
-        if path.exists():
-            print(config, "already done")
-            continue
-        t0 = time.time()
-        percent = float(percent)
-        info = {}
-        everything = torch.ones(len(originals), originals[0].shape[1], dtype=torch.bool)
-        if arm == "none":
-            if percent not in (0, 100):
-                raise SystemExit("the 'none' arm is only for 0 and 100 percent")
-            mask = everything if percent == 0 else ~everything
-        else:
-            if scores is None:
-                apply(model, originals, everything, cache, False)
-                if not (cache / "means.pt").exists():
-                    docs = {}
-                    for d in ("reasoning", "recall"):
-                        texts = (written_documents(model, tok, d, args.docs, args.seed, first, args.batch, args.limit)
-                                 if args.written else tasks.calibration(d, args.docs, args.seed, first))
-                        ids = [tok(x, add_special_tokens=False, return_tensors="pt")["input_ids"][0] for x in texts]
-                        docs[d] = [x.to(model.get_input_embeddings().weight.device) for x in ids]
-                    torch.cuda.empty_cache()
-                    calibrate(model, docs, cache)
-                    info["calibration_tokens"] = {d: sum(x.numel() for x in v) for d, v in docs.items()}
-                scores = rankings(model, torch.load(cache / "means.pt"))
-            mask = kept(scores, arm, percent)
-            torch.save(mask, out / f"{arm}_{percent:g}.mask.pt")
-        info["kept_per_layer"] = mask.sum(1).tolist()
+    everything = torch.ones(len(originals), originals[0].shape[1], dtype=torch.bool)
+    cache = Path(args.cache or out / "cache")
+    masks = {c: everything if c == "none:0" else ~everything for c in todo if c.startswith("none")}
+    if len(masks) < len(todo):
+        t0, texts = time.time(), {}
+        for d in ("reasoning", "recall", "everyday") if args.written else ("reasoning", "recall"):
+            texts[d] = (written_documents(model, tok, d, args.docs, args.seed, first, args.batch, args.limit)
+                        if args.written else tasks.calibration(d, args.docs, args.seed, first))
         torch.cuda.empty_cache()
-        apply(model, originals, mask, cache, "raw" not in arm.split("-"))
-        info["prepare_seconds"] = time.time() - t0
+        device = model.get_input_embeddings().weight.device
+        docs = {d: [tok(x, add_special_tokens=False, return_tensors="pt")["input_ids"][0].to(device) for x in v]
+                for d, v in texts.items()}
+        times = {"write": time.time() - t0}
+        scores = rankings(model, calibrate(model, docs))
+        masks |= {c: kept(scores, c.split(":")[0], float(c.split(":")[1])) for c in todo if c not in masks}
+        for c, mask in masks.items():
+            torch.save(mask, out / f"{name(c)}.mask.pt")
+        repair(model, docs, {name(c): masks[c] for c in masks if repaired(c)}, cache)
+        times["all"] = time.time() - t0
+        (out / "calibration.json").write_text(json.dumps(
+            {"seconds": times, "tokens": {d: sum(x.numel() for x in v) for d, v in docs.items()}, "texts": texts}))
+        del docs
+        print("prepared", {k: round(v) for k, v in times.items()}, f"peak {peak_gb():.1f} GB", flush=True)
+    for config in todo:
+        torch.cuda.empty_cache()
+        apply(model, originals, masks[config], cache / name(config) if repaired(config) else None)
+        info = {"kept_per_layer": masks[config].sum(1).tolist()}
         t0 = time.time()
         result = (evaluate_written(model, tok, questions, args.batch, args.limit) if args.written
                   else evaluate(model, tok, questions, args.batch))
         info |= {"eval_seconds": time.time() - t0, "peak_gb": peak_gb()}
-        path.write_text(json.dumps({"config": config, **info, "results": result}))
+        (out / f"{name(config)}.json").write_text(json.dumps({"config": config, **info, "results": result}))
         print(config, {k: round(v, 1) for k, v in info.items() if isinstance(v, float)},
               {k: round(sum(v["correct"]) / len(v["correct"]), 2) for k, v in result.items()}, flush=True)
 
