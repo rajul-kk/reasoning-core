@@ -22,3 +22,9 @@ python prune.py --out runs/pilot05 --n 50 --configs none:0 reasoning:80 recall:8
 The 7B runs need two T4 GPUs. Each script's first lines show how to run it.
 
 Design, rules set before each run, and full results: [design.md](design.md).
+
+Licence: [BSD 3-Clause](LICENSE), except these parts of `parts.json`:
+
+- `problems`: questions from GSM8K, MIT.
+- `cuts`: neuron and head lists from alphaxiv 2612.double-dissociation, MIT.
+- `trivia`: questions from TriviaQA, whose authors do not own their copyright.
