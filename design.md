@@ -685,8 +685,8 @@ the heads alone do not.
 The 10% and 50% thresholds, the four reasoning families, 200 questions per condition, the 50% entry rule, the
 neuron score, the repair step, and leaving personality for the next study.
 
-Design lints applied: A4 (same questions in every arm), A10 (cost measured before the full run), A17 (resume per
-model), A31 (spread measured on the same score), A37 (claims name what they leave out).
+Design choices: the same questions in every arm, cost measured before the full run, resume per model, spread measured on the
+same score, and claims that name what they leave out.
 
 ## Sources
 
