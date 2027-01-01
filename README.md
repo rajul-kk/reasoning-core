@@ -23,8 +23,10 @@ The 7B runs need two T4 GPUs. Each script's first lines show how to run it.
 
 Design, rules set before each run, and full results: [design.md](design.md).
 
-Licence: [BSD 3-Clause](LICENSE), except these parts of `parts.json`:
+Licence: [BSD 3-Clause](LICENSE), except these parts of `parts.json`, both MIT ([notices](THIRD_PARTY_LICENSES)):
 
-- `problems`: questions from GSM8K, MIT.
-- `cuts`: neuron and head lists from alphaxiv 2612.double-dissociation, MIT.
-- `trivia`: questions from TriviaQA, whose authors do not own their copyright.
+- `problems`: questions from GSM8K.
+- `cuts`: neuron and head lists from
+  [weight-space-double-dissociation](https://github.com/HassamGani/weight-space-double-dissociation).
+
+The TriviaQA questions are not in the repository; `parts.py` downloads them on first use.

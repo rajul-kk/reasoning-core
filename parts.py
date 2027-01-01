@@ -4,10 +4,12 @@ python parts.py --out runs/parts_7B                  scores and verdict
 python parts.py --out runs/parts_7B --verdict        verdict from saved scores
 """
 import argparse
+import hashlib
 import json
 import random
 import re
 import time
+import urllib.request
 from pathlib import Path
 
 import torch
@@ -16,12 +18,29 @@ import tasks
 import worked
 from prune import mlps, peak_gb
 
-DATA = Path(__file__).parent / "parts.json"  # GSM8K test rows 120-269, TriviaQA validation rows 200-349, and the published cuts
+DATA = Path(__file__).parent / "parts.json"  # GSM8K test rows 120-269 and the published cuts
+TRIVIA = DATA.with_name("trivia.json")  # TriviaQA validation rows 200-349, downloaded on first use: its authors do not own the questions
+TRIVIA_URL = "https://datasets-server.huggingface.co/rows?dataset=mandarjoshi%2Ftrivia_qa&config=rc.nocontext&split=validation"
+TRIVIA_SHA = "d3921910d46fe872b68f23b8ecd296f8728e037c5e439e2c053ccf88152c0009"
 ARMS = ("none", "math", "random0", "memory", "random1", "math heads", "math neurons", "random0 heads", "random0 neurons")
 HALF_PARTS = ("problems", "working given", "last swap", "copying", "one of 2", "one of 8", "one of 16")
 SOLVE = "Solve step by step and end with `ANSWER: <number>`.\n\nProblem: {}"
 ASKED = "Solve step by step. Write out every calculation as an equation, such as 3 * 4 = 12. End with `ANSWER: <number>`.\n\nProblem: {}"
 NUMBER = r"-?\d[\d,]*(?:\.\d+)?|-?\.\d+"
+
+
+def load():
+    if not TRIVIA.exists():
+        rows = []
+        for offset, length in ((200, 100), (300, 50)):
+            with urllib.request.urlopen(f"{TRIVIA_URL}&offset={offset}&length={length}", timeout=60) as reply:
+                rows += [x["row"] for x in json.load(reply)["rows"]]
+        text = json.dumps([{"question": r["question"], "answer": r["answer"]["value"], "aliases": r["answer"]["aliases"]} for r in rows],
+                          ensure_ascii=False)
+        if hashlib.sha256(text.encode()).hexdigest() != TRIVIA_SHA:
+            raise ValueError("the downloaded TriviaQA rows differ from the ones this study used")
+        TRIVIA.write_text(text, encoding="utf8")
+    return json.loads(DATA.read_text(encoding="utf8")) | {"trivia": json.loads(TRIVIA.read_text(encoding="utf8"))}
 
 
 def number(text):
@@ -237,7 +256,7 @@ def main():
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    data = json.loads(DATA.read_text(encoding="utf8"))
+    data = load()
     parts = build(data, args.n)
     if not args.verdict:
         from transformers import AutoModelForCausalLM, AutoTokenizer

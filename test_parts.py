@@ -11,7 +11,7 @@ import tasks
 import worked
 from test_core import TOK, tiny  # noqa: F401
 
-DATA = json.loads(parts.DATA.read_text(encoding="utf8"))
+DATA = parts.load()
 
 
 def test_working_stops_right_before_a_correct_result():
